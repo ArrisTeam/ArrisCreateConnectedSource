@@ -1,0 +1,1 @@
+{"format_version":"1.12","minecraft:recipe_shaped":{"description":{"identifier":"create_connected:dashboard"},"tags":["crafting_table"],"pattern":["B","C"],"key":{"B":{"item":"create:display_board"},"C":{"item":"create:brass_casing"}},"result":{"item":"create_connected:dashboard","count":1}}}

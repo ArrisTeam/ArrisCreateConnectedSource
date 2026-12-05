@@ -1,0 +1,1 @@
+{"format_version":"1.12","minecraft:recipe_shaped":{"description":{"identifier":"create_connected:empty_fan_catalyst"},"tags":["crafting_table"],"pattern":["bib","i i","bib"],"key":{"b":{"item":"create:brass_ingot"},"i":{"item":"minecraft:iron_bars"}},"result":{"item":"create_connected:empty_fan_catalyst","count":1}}}

@@ -1,0 +1,1 @@
+{"format_version":"1.12","minecraft:recipe_shapeless":{"description":{"identifier":"create_connected:fluid_tank_from_conversion"},"tags":["crafting_table"],"ingredients":[{"item":"create_connected:fluid_vessel"}],"result":{"item":"create:fluid_tank","count":1}}}

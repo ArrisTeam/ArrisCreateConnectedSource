@@ -1,0 +1,1 @@
+{"format_version":"1.12","minecraft:recipe_shapeless":{"description":{"identifier":"create_connected:large_crank_wheel"},"tags":["crafting_table"],"ingredients":[{"item":"create:hand_crank"},{"item":"create:large_cogwheel"}],"result":{"item":"create_connected:large_crank_wheel","count":1}}}

@@ -1,0 +1,1 @@
+{"format_version":"1.12","minecraft:recipe_shapeless":{"description":{"identifier":"create_connected:inventory_bridge"},"tags":["crafting_table"],"ingredients":[{"item":"create_connected:inventory_access_port"},{"item":"create_connected:inventory_access_port"}],"result":{"item":"create_connected:inventory_bridge","count":1}}}

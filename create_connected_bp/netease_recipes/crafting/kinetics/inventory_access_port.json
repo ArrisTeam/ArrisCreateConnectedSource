@@ -1,0 +1,1 @@
+{"format_version":"1.12","minecraft:recipe_shaped":{"description":{"identifier":"create_connected:inventory_access_port"},"tags":["crafting_table"],"pattern":["B","C","E"],"key":{"B":{"item":"create:brass_casing"},"C":{"item":"create:chute"},"E":{"item":"create:electron_tube"}},"result":{"item":"create_connected:inventory_access_port","count":2}}}

@@ -1,0 +1,1 @@
+{"id":"create_connected:cutting/shaft","type":"create:cutting","ingredients":[{"item":"create:shaft"}],"results":[{"item":"create_connected:shear_pin"}],"processingTime":200}

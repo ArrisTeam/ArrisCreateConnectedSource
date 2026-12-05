@@ -1,0 +1,1 @@
+{"format_version":"1.12","minecraft:recipe_shapeless":{"description":{"identifier":"create_connected:brake"},"tags":["crafting_table"],"ingredients":[{"item":"create:andesite_casing"},{"item":"create:shaft"},{"item":"minecraft:redstone"},{"item":"minecraft:obsidian"}],"result":{"item":"create_connected:brake","count":1}}}

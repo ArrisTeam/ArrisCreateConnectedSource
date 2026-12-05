@@ -1,0 +1,1 @@
+{"id":"create_connected:filling/fan_blasting_catalyst","type":"create:filling","ingredients":[{"item":"create_connected:empty_fan_catalyst"}],"fluidIngredients":[{"fluid":"minecraft:lava","amount":1000}],"results":[{"item":"create_connected:fan_blasting_catalyst"}]}

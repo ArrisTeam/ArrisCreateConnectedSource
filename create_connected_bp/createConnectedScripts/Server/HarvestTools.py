@@ -1,0 +1,23 @@
+# -*- coding: utf-8 -*-
+
+from ..CreateSDK.HarvestToolCheck import _isHarvestTool
+from ..QuModLibs.Server import serverApi
+from ..Shared.HarvestRules import PICKAXE_OR_AXE_BLOCKS
+from .EventListen import listenServerEvent
+
+compFactory = serverApi.GetEngineCompFactory()
+
+
+def _onTryDestroy(args):
+    if args.get("cancel") or args.get("fullName", "") not in PICKAXE_OR_AXE_BLOCKS:
+        return
+    playerId = args.get("playerId")
+    if not playerId:
+        return
+    itemComp = compFactory.CreateItem(playerId)
+    if not _isHarvestTool(itemComp.GetPlayerItem(0, itemComp.GetSelectSlotId(), True)):
+        args["spawnResources"] = False
+
+
+def registerHarvestTools(ctx):
+    listenServerEvent("ServerPlayerTryDestroyBlockEvent", _onTryDestroy)

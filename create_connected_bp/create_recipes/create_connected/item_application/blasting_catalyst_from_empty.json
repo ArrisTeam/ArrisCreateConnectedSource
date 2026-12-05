@@ -1,0 +1,1 @@
+{"id":"create_connected:item_application/blasting_catalyst_from_empty","type":"create:item_application","ingredients":[{"item":"minecraft:lava_bucket"},{"item":"create_connected:empty_fan_catalyst"}],"results":[{"item":"create_connected:fan_blasting_catalyst"}]}

@@ -1,0 +1,30 @@
+{
+  "format_version": 2,
+  "header": {
+    "name": "机械动力：创意传动（基岩移植） 资源",
+    "description": "移植自 Lysine 的 JE 模组 Create: Connected（github.com/hlysine/create_connected）：给机械动力补充传动、红石、物流与拟态方块。按 GNU AGPL-3.0 授权，不提供任何担保。",
+    "uuid": "0d7db3ef-df30-4d1a-b2f9-3255eaee5350",
+    "version": [
+      1,
+      0,
+      71
+    ],
+    "min_engine_version": [
+      1,
+      21,
+      0
+    ]
+  },
+  "modules": [
+    {
+      "type": "resources",
+      "description": "",
+      "uuid": "74553ee6-9a0f-42bc-ae10-a58fc6985052",
+      "version": [
+        1,
+        0,
+        71
+      ]
+    }
+  ]
+}

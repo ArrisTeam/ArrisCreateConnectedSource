@@ -1,0 +1,233 @@
+# -*- coding: utf-8 -*-
+
+from ..CreateSDK.DirectedPlacement import _playWrenchRotateSound, placementStates
+from ..CreateSDK.Ecs import System, registerSystem
+from ..CreateSDK.Faces import directedWrench, neighbor, opposite, targetDirection
+from ..CreateSDK.Funnels import FunnelContainerHandler
+from ..CreateSDK.Inventory import HopperIOHelper, isContainer
+from ..CreateSDK.Log import diagnostic
+from ..CreateSDK.ServerKinetics import ServerWorld
+from ..CreateSDK.ServerPlacements import PlacementRules, getAuxFromBlockStates
+from ..QuModLibs.Server import levelId, serverApi
+from ..Shared import InventoryPorts
+from ..Shared.InventoryPortsEcs import registerBlocks
+from . import ContainerForwarding
+from .EventListen import listenServerEvent
+
+compFactory = serverApi.GetEngineCompFactory()
+
+SYSTEM_PRIORITY = 520
+STOCKPILE_SWITCH = "create:stockpile_switch"
+REFRESH_TRIES = 20
+
+_hoppers = HopperIOHelper()
+_pending = {}
+
+
+def _blockStates(pos, dimensionId):
+    return compFactory.CreateBlockState(levelId).GetBlockStates(pos, dimensionId) or {}
+
+
+def _blockNameAt(pos, dimensionId):
+    return (compFactory.CreateBlockInfo(levelId).GetBlockNew(pos, dimensionId) or {}).get("name", "")
+
+
+def _setStates(pos, dimensionId, states, changes):
+    newStates = dict(states)
+    newStates.update(changes)
+    compFactory.CreateBlockState(levelId).SetBlockStates(pos, newStates, dimensionId)
+
+
+def targetOf(pos, dimensionId):
+    entity = ServerWorld().getEntityByPos(tuple(pos), dimensionId)
+    comp = entity.getComponent(InventoryPorts.COMPONENT) if entity else None
+    if comp is None or not comp.attached or comp.targetFace < 0:
+        return None
+    face = InventoryPorts.FACE_NAMES[comp.targetFace]
+    return neighbor(tuple(pos), face), InventoryPorts.FACE_NAMES.index(opposite(face))
+
+
+def refresh(entity):
+    pos, dimensionId = tuple(entity.blockPos), entity.dimensionId
+    strength = compFactory.CreateRedStone(levelId).GetStrength(pos, dimensionId)
+    if strength is None or strength < 0:
+        return False
+    states = _blockStates(pos, dimensionId)
+    target, facing = states.get(InventoryPorts.TARGET_STATE), states.get(InventoryPorts.FACING_STATE)
+    if not target or not facing:
+        return True
+    face = targetDirection(target, facing)
+    targetPos = neighbor(pos, face)
+    powered = strength > 0
+    attached = InventoryPorts.isAttached(powered, isContainer(targetPos, dimensionId),
+                                         _blockNameAt(targetPos, dimensionId))
+    comp = entity.getComponent(InventoryPorts.COMPONENT)
+    if comp.powered != powered:
+        comp.powered = powered
+    comp.attached = attached
+    comp.targetFace = InventoryPorts.FACE_NAMES.index(face)
+    if bool(states.get(InventoryPorts.ATTACHED_STATE)) != attached:
+        _setStates(pos, dimensionId, states, {InventoryPorts.ATTACHED_STATE: attached})
+    _hoppers.scanNeighbors(pos, dimensionId)
+    return True
+
+
+def _schedule(entity):
+    if not refresh(entity):
+        _pending[entity.id] = (entity, REFRESH_TRIES)
+
+
+def _retryPending():
+    for entityId, (entity, tries) in list(_pending.items()):
+        if not entity.active or refresh(entity) or tries <= 1:
+            _pending.pop(entityId, None)
+        else:
+            _pending[entityId] = (entity, tries - 1)
+
+
+def wrenchPort(entity, clickedFace):
+    if clickedFace not in range(6):
+        return
+    pos, dimensionId = tuple(entity.blockPos), entity.dimensionId
+    states = _blockStates(pos, dimensionId)
+    target, facing = states.get(InventoryPorts.TARGET_STATE), states.get(InventoryPorts.FACING_STATE)
+    if not target or not facing:
+        return
+    newTarget, newFacing = directedWrench(target, facing, InventoryPorts.FACE_NAMES[clickedFace])
+    if (newTarget, newFacing) == (target, facing):
+        return
+    _setStates(pos, dimensionId, states, {InventoryPorts.TARGET_STATE: newTarget,
+                                          InventoryPorts.FACING_STATE: newFacing})
+    _playWrenchRotateSound(pos, dimensionId=dimensionId)
+    _schedule(entity)
+
+
+class CreateConnectedInventoryPortPlacement(PlacementRules):
+    BLOCK_ID = InventoryPorts.PORT
+
+    def onPlace(self, args):
+        dimensionId = args.get("dimensionId", 0)
+        pos = (args["x"], args["y"], args["z"])
+        states = placementStates(STOCKPILE_SWITCH, pos, args.get("entityId"), lambda p: isContainer(p, dimensionId),
+                                 args.get("face"), dimensionId)
+        if not states:
+            return
+        aux = getAuxFromBlockStates(InventoryPorts.PORT, {
+            InventoryPorts.TARGET_STATE: states[InventoryPorts.TARGET_STATE],
+            InventoryPorts.FACING_STATE: states[InventoryPorts.FACING_STATE],
+            InventoryPorts.ATTACHED_STATE: False,
+        })
+        if aux is not None:
+            args["auxData"] = aux
+
+
+class CreateConnectedInventoryPortHandler(FunnelContainerHandler):
+
+    acceptsPredicate = True
+
+    def isContainer(self, containerPos, dimensionId, itemComp):
+        return True
+
+    def insertItem(self, containerPos, dimensionId, itemDict, itemComp, simulate=False, fromDirection=None):
+        target = targetOf(containerPos, dimensionId)
+        if target is None:
+            return 0
+        return ContainerForwarding.insert(containerPos, dimensionId, target, itemDict, simulate)
+
+    def extractItem(self, containerPos, dimensionId, itemComp, amount=1, simulate=False, predicate=None,
+                    exactly=False):
+        target = targetOf(containerPos, dimensionId)
+        if target is None:
+            return {}
+        return ContainerForwarding.extract(containerPos, dimensionId, target, itemComp, amount, simulate, predicate,
+                                           exactly)
+
+    def getContainerSize(self, containerPos, dimensionId, itemComp):
+        target = targetOf(containerPos, dimensionId)
+        return ContainerForwarding.size(containerPos, dimensionId, target) if target else 0
+
+    def getAllSlots(self, containerPos, dimensionId, itemComp):
+        target = targetOf(containerPos, dimensionId)
+        return ContainerForwarding.slots(containerPos, dimensionId, target) if target else []
+
+    def extractFromSlot(self, containerPos, dimensionId, itemComp, slot, amount, simulate=False):
+        target = targetOf(containerPos, dimensionId)
+        if target is None:
+            return 0
+        return ContainerForwarding.takeFromSlot(containerPos, dimensionId, target, slot, amount, simulate)
+
+    def describeTransactionEndpoints(self, containerPos, dimensionId, transactions):
+        target = targetOf(containerPos, dimensionId)
+        return ContainerForwarding.endpoints(containerPos, dimensionId, target) if target else []
+
+
+_handler = CreateConnectedInventoryPortHandler()
+
+
+def _hopperInsert(entity):
+    pos, dimensionId = tuple(entity.blockPos), entity.dimensionId
+    return lambda itemDict, simulate=False: _handler.insertItem(pos, dimensionId, itemDict, None, simulate)
+
+
+def _hopperExtract(entity):
+    pos, dimensionId = tuple(entity.blockPos), entity.dimensionId
+    itemComp = compFactory.CreateItem(levelId)
+    return lambda amount, simulate=False: _handler.extractItem(pos, dimensionId, itemComp, amount, simulate) or None
+
+
+def _registerSystem():
+    @registerSystem("ServerWorld", priority=SYSTEM_PRIORITY)
+    class CreateConnectedInventoryPortSystem(System):
+        requiredComponents = [InventoryPorts.COMPONENT]
+
+        def onEntityAdded(self, entity):
+            super(CreateConnectedInventoryPortSystem, self).onEntityAdded(entity)
+            _schedule(entity)
+
+        def onEntityRemoved(self, entity):
+            _forget(entity)
+            super(CreateConnectedInventoryPortSystem, self).onEntityRemoved(entity)
+
+        def onEntitySilentRemoved(self, entity):
+            _forget(entity)
+            super(CreateConnectedInventoryPortSystem, self).onEntitySilentRemoved(entity)
+
+        def update(self, dt=0):
+            if _pending:
+                _retryPending()
+            for entity in list(self._matchedEntities):
+                pos = tuple(entity.blockPos)
+                if entity.active and _hoppers.hasNeighbors(pos):
+                    _hoppers.tick(pos, entity.dimensionId, _hopperInsert(entity), _hopperExtract(entity))
+
+
+def _forget(entity):
+    _pending.pop(entity.id, None)
+    _hoppers.clearCache(tuple(entity.blockPos))
+
+
+def _refreshAt(args, posKeys):
+    if args.get("blockName") != InventoryPorts.PORT:
+        return
+    pos = tuple(args[key] for key in posKeys)
+    entity = ServerWorld().getEntityByPos(pos, args["dimensionId"])
+    if entity is not None:
+        _schedule(entity)
+
+
+def _onNeighborChanged(args):
+    _refreshAt(args, ("posX", "posY", "posZ"))
+
+
+def _onStrengthChanged(args):
+    _refreshAt(args, ("posX", "posY", "posZ"))
+
+
+def registerInventoryPorts(ctx):
+    registerBlocks(ctx.ext)
+    result = ctx.ext.registerFunnelContainer(InventoryPorts.PORT, _handler, "self")
+    if not (result or {}).get("ok"):
+        diagnostic("inventory access port not registered as funnel container: %s" % (result or {}).get("error"))
+    _registerSystem()
+    listenServerEvent("BlockNeighborChangedServerEvent", _onNeighborChanged)
+    listenServerEvent("BlockStrengthChangedServerEvent", _onStrengthChanged)

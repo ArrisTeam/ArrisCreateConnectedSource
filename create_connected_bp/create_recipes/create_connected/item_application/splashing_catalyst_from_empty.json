@@ -1,0 +1,1 @@
+{"id":"create_connected:item_application/splashing_catalyst_from_empty","type":"create:item_application","ingredients":[{"item":"minecraft:water_bucket"},{"item":"create_connected:empty_fan_catalyst"}],"results":[{"item":"create_connected:fan_splashing_catalyst"}]}
