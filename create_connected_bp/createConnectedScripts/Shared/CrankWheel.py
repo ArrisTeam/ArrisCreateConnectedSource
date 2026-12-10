@@ -24,13 +24,13 @@ def _directionOf(axis, positive):
 
 
 def preferredFacing(neighborAxes):
-    preferred = None
+    preferred = preferredAxis = None
     for side, axis in enumerate(neighborAxes):
         if axis is None or axis == AXES[side]:
             continue
-        if preferred is not None and AXES[preferred] != axis:
+        if preferredAxis is not None and preferredAxis != axis:
             return None
-        preferred = _directionOf(axis, side % 2 == 1)
+        preferred, preferredAxis = _directionOf(axis, side % 2 == 1), axis
     return preferred
 
 

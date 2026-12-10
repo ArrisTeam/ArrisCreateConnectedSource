@@ -6,22 +6,29 @@ from ..CreateSDK.FluidContainers import FluidContainerRegistry
 from ..CreateSDK.FluidTankUse import _playExchangeSound, _replaceOrGiveItem, checkCooldown, emptied, filled, handItem, isCreative
 from ..CreateSDK.FluidTanks import FluidHandlerBehaviour
 from ..CreateSDK.KineticPlacement import isPlayerSneaking
+from ..CreateSDK.Log import diagnostic
 from ..CreateSDK.RemovalGuards import isGuardedRemoval, isSourceSnapshotLocked
 from ..CreateSDK.ServerInteractions import onBlock
 from ..CreateSDK.ServerKinetics import ServerWorld
 from ..CreateSDK.ServerPlacements import PlacementRules, getAuxFromBlockStates
+from ..CreateSDK.ServerBoilers import (applyBoilerAttachments, countBoilerAttachmentsAt, fillBoiler,
+                                       isIrrelevantNeighborChange, tickBoiler)
 from ..CreateSDK.ServerRedstone import getBlockStates, horizontalPlacementFacing
 from ..QuModLibs.Server import levelId, serverApi
 from ..Shared import Connectivity, FluidVessel
 from ..Shared.FluidVesselEcs import registerBlocks
+from .EventListen import listenServerEvent
 
 compFactory = serverApi.GetEngineCompFactory()
 
 SYSTEM_PRIORITY = 536
+BOILER_DISPLAY_SOURCE = "create:boiler"
 CREATIVE_GAME_TYPE = 1
 DEDUCT_DELAY = 0.1
 _unchecked = set()
 _pending = set()
+_reevaluate = set()
+_boilers = set()
 
 
 def _entity(pos, dimensionId):
@@ -148,6 +155,7 @@ def _form(pos, dimensionId):
     world.changed(pos)
     _refill(world)
     _refreshStates(world, world.touched)
+    _reevaluate.add((dimensionId, pos))
 
 
 def _validate(entity, comp, axis):
@@ -175,6 +183,7 @@ def _check(pos, dimensionId):
         return
     axis = (getBlockStates(pos, dimensionId) or {}).get(FluidVessel.AXIS_STATE)
     if _validate(entity, comp, axis):
+        _reevaluate.add((dimensionId, pos))
         return
     comp.axis = axis if axis in FluidVessel.AXES else FluidVessel.AXES[0]
     comp.ctrlX, comp.ctrlY, comp.ctrlZ = pos
@@ -201,15 +210,21 @@ def _wireFluidHandlers(entity):
 
     def insert(fluidName, amount, simulate, aux, nbt=None):
         controller = _controllerOf(entity)
-        return controller.insertFluid(fluidName, amount, simulate, aux, nbt) if controller else 0
+        if controller is None:
+            return 0
+        if controller.isBoiler():
+            return fillBoiler(controller, fluidName, amount, simulate, aux, nbt)
+        return controller.insertFluid(fluidName, amount, simulate, aux, nbt)
 
     def extract(fluidName, amount, simulate, nbt=None):
         controller = _controllerOf(entity)
-        return controller.extractFluid(fluidName, amount, simulate, nbt) if controller else 0
+        if controller is None or controller.isBoiler():
+            return 0
+        return controller.extractFluid(fluidName, amount, simulate, nbt)
 
     def contents():
         controller = _controllerOf(entity)
-        return controller.getContents() if controller else []
+        return controller.getContents() if controller and not controller.isBoiler() else []
 
     behaviour.setInsertHandler(insert)
     behaviour.setExtractHandler(extract)
@@ -224,11 +239,57 @@ def toggleWindows(entity):
     part = world.part(pos)
     origin = (part.controller or pos) if part else None
     controller = world.comp(origin) if origin else None
-    if controller is None:
+    if controller is None or controller.isBoiler():
         return
     controller.window = not controller.window
     _refreshStates(world, Connectivity.cellsOf(origin, part.axis, part.width, part.height))
     _playWrenchRotateSound(pos, dimensionId=dimensionId)
+
+
+def evaluateBoiler(pos, dimensionId, seen=None):
+    entity = _entity(pos, dimensionId)
+    controller = _controllerOf(entity) if entity is not None else None
+    if controller is None or controller.width < 1 or controller._entity is None:
+        return
+    controllerPos = tuple(controller._entity.blockPos)
+    if seen is not None:
+        if (dimensionId, controllerPos) in seen:
+            return
+        seen.add((dimensionId, controllerPos))
+    wasBoiler = controller.isBoiler()
+    engines, whistles, whistlePositions = countBoilerAttachmentsAt(controller.boilerCells(controllerPos), dimensionId)
+    boiler = applyBoilerAttachments(controller, controllerPos, dimensionId, engines, whistles, whistlePositions)
+    key = (dimensionId, controllerPos)
+    if boiler:
+        _boilers.add(key)
+    else:
+        _boilers.discard(key)
+    if boiler and not wasBoiler and controller.window:
+        controller.window = False
+        world = _World(dimensionId, controller._entity.blockName)
+        _refreshStates(world, Connectivity.cellsOf(controllerPos, controller.axis, controller.width, controller.height))
+
+
+def _onAttachmentsChanged(pos, dimensionId):
+    _reevaluate.add((dimensionId, tuple(pos)))
+
+
+def _onNeighborChanged(args):
+    if args.get("blockName") not in FluidVessel.BLOCKS or isIrrelevantNeighborChange(args):
+        return
+    _reevaluate.add((args["dimensionId"], (args["posX"], args["posY"], args["posZ"])))
+
+
+def _tickBoilers():
+    for key in list(_boilers):
+        dimensionId, pos = key
+        entity = _entity(pos, dimensionId)
+        comp = _vessel(entity)
+        if comp is None or not comp.isSelfController() or not comp.isBoiler():
+            _boilers.discard(key)
+            continue
+        if not isSourceSnapshotLocked(pos, dimensionId):
+            tickBoiler(entity, comp)
 
 
 def _onCellRemoved(entity):
@@ -269,6 +330,13 @@ def _registerSystem():
                 for dimensionId, pos in sorted(_pending):
                     _pending.discard((dimensionId, pos))
                     _form(pos, dimensionId)
+            if _reevaluate:
+                seen = set()
+                for dimensionId, pos in sorted(_reevaluate):
+                    _reevaluate.discard((dimensionId, pos))
+                    evaluateBoiler(pos, dimensionId, seen)
+            if _boilers:
+                _tickBoilers()
 
 
 def _placementStates(axis):
@@ -376,6 +444,11 @@ def _emptyInto(controller, held, creativeBlock):
             if aux is not None:
                 pours.append((rule.fluid, aux, rule.amount, rule.emptiedItem()))
     for fluid, aux, amount, container in pours:
+        if controller.isBoiler():
+            if fillBoiler(controller, fluid, amount, True, aux) < amount:
+                continue
+            fillBoiler(controller, fluid, amount, False, aux)
+            return fluid, container
         if controller.insertFluid(fluid, amount, True, aux) < amount:
             continue
         if creativeBlock:
@@ -423,7 +496,7 @@ def _onUse(ctx, creativeBlock):
         return True
     done = _emptyInto(controller, held, creativeBlock)
     emptying = done is not None
-    if not emptying:
+    if not emptying and not controller.isBoiler():
         done = _fillFrom(controller, held, creativeBlock)
     if done is None:
         return True
@@ -443,7 +516,12 @@ def _useCreativeVessel(ctx):
 
 
 def registerFluidVessel(ctx):
-    registerBlocks(ctx.ext)
+    registerBlocks(ctx.ext, onAttachmentsChanged=_onAttachmentsChanged)
     _registerSystem()
+    listenServerEvent("BlockNeighborChangedServerEvent", _onNeighborChanged)
+    if ctx.hasCapability("display_sources"):
+        result = ctx.ext.display.attachSource(FluidVessel.VESSEL, BOILER_DISPLAY_SOURCE)
+        if not (result or {}).get("ok"):
+            diagnostic("fluid vessel boiler display source not attached: %s" % (result or {}).get("error"))
     onBlock(FluidVessel.VESSEL, sneakBypass=True)(_useVessel)
     onBlock(FluidVessel.CREATIVE_VESSEL, sneakBypass=True)(_useCreativeVessel)

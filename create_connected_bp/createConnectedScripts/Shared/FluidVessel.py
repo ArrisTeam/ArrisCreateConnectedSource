@@ -1,5 +1,7 @@
 # -*- coding: utf-8 -*-
 
+import math
+
 VESSEL = "create_connected:fluid_vessel"
 CREATIVE_VESSEL = "create_connected:creative_fluid_vessel"
 BLOCKS = (VESSEL, CREATIVE_VESSEL)
@@ -97,3 +99,48 @@ def worldConnections(axis, mask):
 def offset(pos, direction):
     delta = OFFSETS[direction]
     return (pos[0] + delta[0], pos[1] + delta[1], pos[2] + delta[2])
+
+
+HEAT_MULTIPLIER = 0.5
+STRESS_MULTIPLIER = 0.8125
+MAX_HEAT = 18
+
+
+def _cell(axis, ctrl, along, across, dy):
+    return (ctrl[0] + (along if axis == "x" else across), ctrl[1] + dy, ctrl[2] + (along if axis == "z" else across))
+
+
+def boilerCells(axis, ctrl, width, length):
+    return [_cell(axis, ctrl, along, across, dy) for dy in range(width) for along in range(length) for across in range(width)]
+
+
+def heatCells(axis, ctrl, width, length):
+    return [_cell(axis, ctrl, along, across, -1) for along in range(length) for across in range(width)]
+
+
+def activeHeat(total):
+    return max(0, min(MAX_HEAT, int(math.floor(total * HEAT_MULTIPLIER))))
+
+
+def gaugeAnchor(axis, ctrl, width, length):
+    centerX = ctrl[0] + (length if axis == "x" else width) / 2.0
+    centerZ = ctrl[2] + (length if axis == "z" else width) / 2.0
+    return centerX, centerZ, width / 2.0, (("east", "west") if axis == "x" else ("south", "north"))
+
+
+_POSITIVE_DIRECTION = {"x": "east", "z": "south"}
+_AXIS_OF_DIRECTION = {"east": "x", "west": "x", "north": "z", "south": "z", "up": "y", "down": "y"}
+
+
+def transformStates(states, transform):
+    out = dict(states)
+    if transform.axis != "y":
+        return out
+    axis = states.get(AXIS_STATE)
+    if axis in AXES:
+        out[AXIS_STATE] = _AXIS_OF_DIRECTION[transform.apply(_POSITIVE_DIRECTION[axis])]
+    for name in DIRECTIONS:
+        state = CONNECT_STATES[name]
+        if state in states:
+            out[CONNECT_STATES[transform.apply(name)]] = states[state]
+    return out

@@ -1,0 +1,1 @@
+{"format_version":"1.12","minecraft:recipe_shapeless":{"description":{"identifier":"create_connected:freewheel_clutch"},"tags":["crafting_table"],"ingredients":[{"item":"create:andesite_casing"},{"item":"create:shaft"},{"item":"create:iron_sheet"},{"item":"create:cogwheel"}],"result":{"item":"create_connected:freewheel_clutch","count":1}}}

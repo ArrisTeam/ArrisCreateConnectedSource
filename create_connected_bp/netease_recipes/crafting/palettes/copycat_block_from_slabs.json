@@ -1,0 +1,1 @@
+{"format_version":"1.12","minecraft:recipe_shaped":{"description":{"identifier":"create_connected:copycat_block_from_slabs"},"tags":["crafting_table"],"pattern":["s","s"],"key":{"s":{"item":"create_connected:copycat_slab"}},"result":{"item":"create_connected:copycat_block","count":1}}}

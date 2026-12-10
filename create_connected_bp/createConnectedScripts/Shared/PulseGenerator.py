@@ -524,3 +524,19 @@ def formatValue(row):
     if kindId in (WAIT_FOR, LOOP_IF):
         return TEXTS["on"] if value == 1 else TEXTS["off"]
     return u"%d" % value
+
+
+_OPPOSITE = {"north": "south", "south": "north", "east": "west", "west": "east"}
+_AXIS_OF_FACING = {"north": "z", "south": "z", "east": "x", "west": "x"}
+
+
+def transformStates(states, transform):
+    out = dict(states)
+    facing = states.get(FACING_STATE)
+    if facing not in HORIZONTAL_FACINGS:
+        return out
+    if transform.axis == "y":
+        out[FACING_STATE] = transform.apply(facing)
+    elif transform.turns == 2 and _AXIS_OF_FACING[facing] != transform.axis:
+        out[FACING_STATE] = _OPPOSITE[facing]
+    return out

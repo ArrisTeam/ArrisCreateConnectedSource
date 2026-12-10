@@ -1,0 +1,1 @@
+{"format_version":"1.12","minecraft:recipe_shaped":{"description":{"identifier":"create_connected:brass_chute"},"tags":["crafting_table"],"pattern":["S","I","S"],"key":{"I":{"item":"create:brass_ingot"},"S":{"item":"create:brass_sheet"}},"result":{"item":"create_connected:brass_chute","count":4}}}

@@ -1,0 +1,1 @@
+{"format_version":"1.12","minecraft:recipe_shapeless":{"description":{"identifier":"create_connected:encased_chain_cogwheel"},"tags":["crafting_table"],"ingredients":[{"item":"create:encased_chain_drive"},{"item":"create:cogwheel"}],"result":{"item":"create_connected:encased_chain_cogwheel","count":1}}}

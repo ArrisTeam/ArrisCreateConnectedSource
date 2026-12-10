@@ -2,6 +2,7 @@
 
 from ..CreateSDK.HarvestToolCheck import _isHarvestTool
 from ..QuModLibs.Server import serverApi
+from ..Shared.Copycats import shapeOf
 from ..Shared.HarvestRules import PICKAXE_OR_AXE_BLOCKS
 from .EventListen import listenServerEvent
 
@@ -9,7 +10,8 @@ compFactory = serverApi.GetEngineCompFactory()
 
 
 def _onTryDestroy(args):
-    if args.get("cancel") or args.get("fullName", "") not in PICKAXE_OR_AXE_BLOCKS:
+    name = args.get("fullName", "")
+    if args.get("cancel") or (shapeOf(name) or name) not in PICKAXE_OR_AXE_BLOCKS:
         return
     playerId = args.get("playerId")
     if not playerId:

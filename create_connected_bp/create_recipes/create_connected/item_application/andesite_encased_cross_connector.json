@@ -1,0 +1,1 @@
+{"id":"create_connected:item_application/andesite_encased_cross_connector","type":"create:item_application","ingredients":[{"item":"create:andesite_casing"},{"item":"create_connected:cross_connector"}],"results":[{"item":"create_connected:andesite_encased_cross_connector"}],"preserveStates":["create:axis"],"keepHeldItem":true}

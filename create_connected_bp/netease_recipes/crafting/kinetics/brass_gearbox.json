@@ -1,0 +1,1 @@
+{"format_version":"1.12","minecraft:recipe_shaped":{"description":{"identifier":"create_connected:brass_gearbox"},"tags":["crafting_table"],"pattern":[" c ","csc"," c "],"key":{"c":{"item":"create:cogwheel"},"s":{"item":"create:rotation_speed_controller"}},"result":{"item":"create_connected:brass_gearbox","count":1}}}

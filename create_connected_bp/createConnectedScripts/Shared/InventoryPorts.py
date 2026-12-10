@@ -112,3 +112,26 @@ def bridgeSlotHit(axis, click):
     if sum((click[i] - center[i]) ** 2 for i in range(3)) < SLOT_HIT_RADIUS ** 2:
         return face
     return None
+
+
+_HORIZONTAL = ("north", "east", "south", "west")
+
+
+def _targetDirection(target, facing):
+    return {"ceiling": "up", "floor": "down"}.get(target, facing)
+
+
+def transformPortStates(states, transform):
+    out = dict(states)
+    target, facing = states.get(TARGET_STATE), states.get(FACING_STATE)
+    if target not in ("floor", "wall", "ceiling") or facing not in _HORIZONTAL:
+        return out
+    if transform.axis == "y":
+        out[FACING_STATE] = transform.apply(facing)
+        return out
+    turned = transform.apply(_targetDirection(target, facing))
+    if turned in ("up", "down"):
+        out[TARGET_STATE] = "ceiling" if turned == "up" else "floor"
+    else:
+        out[TARGET_STATE], out[FACING_STATE] = "wall", turned
+    return out

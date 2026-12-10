@@ -1,0 +1,1 @@
+{"format_version":"1.12","minecraft:recipe_shapeless":{"description":{"identifier":"create_connected:redstone_link_wildcard"},"tags":["crafting_table"],"ingredients":[{"item":"create:transmitter"},{"item":"create:crafter_slot_cover"}],"result":{"item":"create_connected:redstone_link_wildcard","count":1}}}

@@ -5,7 +5,10 @@ from ..CreateSDK.ItemData import deserializeItemDict, serializeItemDict
 from ..CreateSDK.LinkedTransmitterServer import (_frequencyItem, _isCreativeMode, _playWrenchRemoveSound, _spend,
                                                  breakIfUnsupported, giveItemToPlayer, isAxe, playControllerPutSound,
                                                  playControllerTakeSound, playWorldSound)
+from ..CreateSDK.ContraptionAttach import registerFaceAttachedBlock
 from ..CreateSDK.Ecs import System, registerSystem
+from ..CreateSDK.Faces import faceAttachedTurn
+from ..CreateSDK.FrequencyHolders import server as frequencyHolders
 from ..CreateSDK.Log import diagnostic
 from ..CreateSDK.ServerInteractions import onBlock
 from ..CreateSDK.ServerKinetics import ServerWorld
@@ -91,6 +94,11 @@ def _transmit(pos, dimensionId, strength):
     handle = _handles.get(_key(pos, dimensionId))
     if handle is not None and handle.alive:
         handle.setStrength(strength)
+
+
+def readFrequency(entity, first):
+    comp = entity.getComponent(Rules.COMPONENT)
+    return _frequency(comp.freqFirst if first else comp.freqLast)
 
 
 def setFrequency(entity, first, item):
@@ -184,6 +192,8 @@ def _onUse(ctx):
     clicked = _clicked(ctx)
     if clicked is None:
         return None
+    if ctx.handItemName == LINKED_CONTROLLER:
+        return True
     if _frequencyOrWax(ctx, clicked):
         return True
     entity, face, facing, locked, hit = clicked
@@ -198,6 +208,8 @@ def _onAnalogUse(ctx):
     clicked = _clicked(ctx)
     if clicked is None:
         return None
+    if ctx.handItemName == LINKED_CONTROLLER:
+        return True
     if _frequencyOrWax(ctx, clicked):
         return True
     _entity, face, facing, locked, hit = clicked
@@ -399,8 +411,27 @@ def _onNeighborChanged(args):
         breakIfUnsupported(args)
 
 
+def transformStates(states, transform):
+    out = dict(states)
+    face, facing = states.get(Rules.FACE_STATE), states.get(Rules.FACING_STATE)
+    if face not in Rules.FACES or facing not in Rules.HORIZONTAL:
+        return out
+    if transform.axis == "y":
+        out[Rules.FACING_STATE] = transform.apply(facing)
+    else:
+        out[Rules.FACE_STATE], out[Rules.FACING_STATE] = faceAttachedTurn(face, facing, transform.axis, transform.turns)
+    return out
+
+
 def _registerSchematic(ctx):
     ext = ctx.ext
+    for block in Rules.BLOCKS:
+        registerFaceAttachedBlock(block, Rules.FACING_STATE)
+    if ctx.hasCapability("block_state_transforms"):
+        for block in Rules.BLOCKS:
+            result = ext.schematic.registerStateTransform(block, transformStates)
+            if not (result or {}).get("ok"):
+                diagnostic("linked transmitter state transform not registered: %s %s" % (block, (result or {}).get("error")))
     if ctx.hasCapability("schematic_block_rules"):
         ext.schematic.registerSafeFields(Rules.COMPONENT, ("freqFirst", "freqLast"))
     if ctx.hasCapability("schematic_block_item_lists"):
@@ -419,6 +450,7 @@ def registerLinkedTransmitters(ctx):
     _registerSystem()
     for block in Rules.BLOCKS:
         onBlock(block, cancelUI=True)(_onAnalogUse if block == Rules.ANALOG_LEVER else _onUse)
+        frequencyHolders.register(block, readFrequency, setFrequency)
     onBlock(Rules.MAIN_ANALOG_LEVER, priority=CONVERT_PRIORITY)(_onMainAnalogLever)
     whiteList = compFactory.CreateBlockUseEventWhiteList(levelId)
     for vanilla in Rules.VANILLA_BASES:

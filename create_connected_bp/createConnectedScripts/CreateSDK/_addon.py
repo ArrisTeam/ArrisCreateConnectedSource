@@ -4,7 +4,7 @@ ADDON_TAG = "create_connected"
 ADDON_NAME = "机械动力：创意传动（基岩移植）"
 REQUIRES_HOST = True
 
-BUILT_AGAINST = (1, 0, 69)
+BUILT_AGAINST = (1, 0, 71)
 API_VERSION = 3
 
 SERVER_CAPABILITIES = frozenset([
@@ -104,6 +104,7 @@ SERVER_CAPABILITIES = frozenset([
     "transported_items_view",
     "value_box_row_label",
     "value_box_scroll",
+    "value_box_time_board",
     "value_box_tips",
     "world_liquids",
 ])
@@ -162,5 +163,6 @@ CLIENT_CAPABILITIES = frozenset([
     "value_box_registration",
     "value_box_row_label",
     "value_box_scroll",
+    "value_box_time_board",
     "value_box_tips",
 ])

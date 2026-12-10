@@ -58,10 +58,12 @@ def registerValueBoxes(ext):
     if not ext.hasCapability("value_box_scroll"):
         return
     boxes = ext.valueBoxes
-    delay = boxes.box(
-        "uncouple_delay", boxes.SCROLL, location=(8, 8, 15.5), sideActive=_sideActive,
-        bounds=(OverstressClutch.MIN_DELAY, OverstressClutch.MAX_DELAY), title=OverstressClutch.DELAY_TITLE,
-        text=formatWorld, readout=formatWorld, hit=boxes.HIT_SLOT,
-        value=lambda view: view.value(OverstressClutch.COMPONENT, "maxDelay", OverstressClutch.MIN_DELAY),
-        default=OverstressClutch.MIN_DELAY, onSet=_onSetDelay)
+    common = {"location": (8, 8, 15.5), "sideActive": _sideActive,
+              "bounds": (OverstressClutch.MIN_DELAY, OverstressClutch.MAX_DELAY), "title": OverstressClutch.DELAY_TITLE,
+              "hit": boxes.HIT_SLOT, "default": OverstressClutch.MIN_DELAY, "onSet": _onSetDelay,
+              "value": lambda view: view.value(OverstressClutch.COMPONENT, "maxDelay", OverstressClutch.MIN_DELAY)}
+    if ext.hasCapability("value_box_time_board"):
+        delay = boxes.box("uncouple_delay", boxes.SCROLL, board=boxes.BOARD_TIME, **common)
+    else:
+        delay = boxes.box("uncouple_delay", boxes.SCROLL, text=formatWorld, readout=formatWorld, **common)
     boxes.register([OverstressClutch.OVERSTRESS_CLUTCH], [delay])

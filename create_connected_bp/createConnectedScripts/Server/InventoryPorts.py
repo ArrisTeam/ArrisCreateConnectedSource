@@ -160,6 +160,10 @@ class CreateConnectedInventoryPortHandler(FunnelContainerHandler):
         target = targetOf(containerPos, dimensionId)
         return ContainerForwarding.endpoints(containerPos, dimensionId, target) if target else []
 
+    def forwardedTargets(self, containerPos, dimensionId):
+        target = targetOf(containerPos, dimensionId)
+        return [target[0]] if target else []
+
 
 _handler = CreateConnectedInventoryPortHandler()
 

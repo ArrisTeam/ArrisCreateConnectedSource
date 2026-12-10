@@ -1,0 +1,1 @@
+{"id":"create_connected:stonecutting/copycat_stairs_from_zinc_stonecutting","type":"create:stonecutting","ingredients":[{"item":"create:zinc_ingot"}],"results":[{"item":"create_connected:copycat_stairs","count":1}],"processingTime":50}

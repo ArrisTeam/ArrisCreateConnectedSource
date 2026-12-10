@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 
+from ..CreateSDK.ClientBoilers import BoilerGaugeRenderSystem
 from ..CreateSDK.ClientFluidUse import GogglesOverlaySystem, _isSneaking, registerItemUseOnInterceptor
 from ..CreateSDK.ClientFluids import generationChanged, registerRenderer
 from ..CreateSDK.ClientWorldAccess import ClientWorld
@@ -14,6 +15,7 @@ from ..Shared.FluidVesselEcs import registerBlocks
 compFactory = clientApi.GetEngineCompFactory()
 
 SYSTEM_PRIORITY = 523
+GAUGE_SYSTEM = "CreateConnectedVesselBoilerGauges"
 CREATIVE_GAME_TYPE = 1
 EMPTY = "空"
 LIQUID_ENTITY = "create_connected:vessel_fluid"
@@ -124,7 +126,7 @@ def _goggles(ctx):
     if comp is not None and not comp.isSelfController():
         controller = ClientWorld().getEntityByPos((comp.ctrlX, comp.ctrlY, comp.ctrlZ), ctx["dimensionId"])
         comp = controller.getComponent(FluidVessel.COMPONENT) if controller else None
-    if comp is None:
+    if comp is None or comp.isBoiler():
         return None
     name, amount = EMPTY, 0
     if comp.fluidName and comp.fluidAmount > 0:
@@ -133,8 +135,18 @@ def _goggles(ctx):
     return {"fluidContainer": [{"name": name, "current": amount, "max": comp.getCapacity()}]}
 
 
+def _registerGauges():
+    @registerSystem("ClientWorld", priority=2)
+    class CreateConnectedVesselBoilerGauges(BoilerGaugeRenderSystem):
+
+        COMPONENT = FluidVessel.COMPONENT
+        requiredComponents = [COMPONENT]
+        _WATCHED_SYNC_COMPS = frozenset([COMPONENT])
+
+
 def registerFluidVesselClient(ctx):
-    registerBlocks(ctx.ext)
+    registerBlocks(ctx.ext, gaugeSystem=GAUGE_SYSTEM)
+    _registerGauges()
     registerItemUseOnInterceptor(_intercept)
     if ctx.hasCapability("goggle_info_providers"):
         ctx.ext.goggles.registerProvider(FluidVessel.VESSEL, _goggles)

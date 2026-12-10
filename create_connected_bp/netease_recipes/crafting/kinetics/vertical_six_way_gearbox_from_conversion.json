@@ -1,0 +1,1 @@
+{"format_version":"1.12","minecraft:recipe_shapeless":{"description":{"identifier":"create_connected:vertical_six_way_gearbox_from_conversion"},"tags":["crafting_table"],"ingredients":[{"item":"create_connected:six_way_gearbox"}],"result":{"item":"create_connected:vertical_six_way_gearbox","count":1}}}

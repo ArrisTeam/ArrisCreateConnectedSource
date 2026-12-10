@@ -2,6 +2,7 @@
 
 SHEAR_PIN = "create_connected:shear_pin"
 COMPONENT = "CreateConnectedShearPinComponent"
+POLE_BLOCKS = ("create:shaft", "create:powered_shaft")
 
 RANDOM_DELAY = 5
 SMOKE_PARTICLE = "create:furnace_cart_smoke"

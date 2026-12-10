@@ -1,0 +1,1 @@
+{"format_version":"1.12","minecraft:recipe_shapeless":{"description":{"identifier":"create_connected:parallel_gearbox_from_conversion"},"tags":["crafting_table"],"ingredients":[{"item":"create_connected:vertical_parallel_gearbox"}],"result":{"item":"create_connected:parallel_gearbox","count":1}}}

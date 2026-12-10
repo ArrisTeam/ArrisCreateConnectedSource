@@ -2,6 +2,15 @@
 
 STEPS = [
     ("inverted_transmissions", "Server.InvertedTransmissions:registerInvertedTransmissions", None),
+    ("gearboxes", "Server.Gearboxes:registerGearboxes", None),
+    ("speed_clutches", "Server.SpeedClutches:registerSpeedClutches", None),
+    ("chain_cogwheel", "Server.ChainCogwheel:registerChainCogwheel", None),
+    ("cross_connectors", "Server.CrossConnectors:registerCrossConnectors", None),
+    ("kinetic_battery", "Server.KineticBattery:registerKineticBattery", None),
+    ("link_wildcard", "Server.LinkWildcard:registerLinkWildcard", None),
+    ("gearshift_instructions", "Shared.GearshiftInstructions:registerGearshiftInstructions", None),
+    ("brass_chute", "Server.BrassChute:registerBrassChute", None),
+    ("state_transforms", "Server.StateTransforms:registerStateTransforms", None),
     ("clutch_family", "Server.ClutchFamily:registerClutchFamily", None),
     ("shear_pin", "Server.ShearPin:registerShearPin", None),
     ("kinetic_bridge", "Server.KineticBridge:registerKineticBridge", None),
@@ -13,7 +22,9 @@ STEPS = [
     ("pulse_generator", "Server.PulseGenerator:registerPulseGenerator", "redstone_signals"),
     ("linked_transmitters", "Server.LinkedTransmitters:registerLinkedTransmitters", "redstone_links"),
     ("fluid_vessel", "Server.FluidVessel:registerFluidVessel", None),
+    ("copycats", "Server.Copycats:registerCopycats", None),
     ("fan_catalysts", "Server.FanCatalysts:registerFanCatalysts", "fan_builtin_catalysts"),
     ("harvest_tools", "Server.HarvestTools:registerHarvestTools", None),
     ("redstone_consumers", "Server.RedstoneConsumers:registerRedstoneConsumers", "redstone_signals"),
+    ("item_blocks", "Server.ItemBlocks:registerItemBlocks", None),
 ]

@@ -226,6 +226,10 @@ class CreateConnectedInventoryBridgeHandler(FunnelContainerHandler):
             out.extend(endpoints)
         return out
 
+    def forwardedTargets(self, containerPos, dimensionId):
+        ends = endsOf(containerPos, dimensionId)
+        return [target[0] for target in (ends[1:] if ends else ()) if target is not None]
+
 
 _handler = CreateConnectedInventoryBridgeHandler()
 

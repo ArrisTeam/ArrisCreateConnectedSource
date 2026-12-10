@@ -1,0 +1,1 @@
+{"id":"create_connected:item_application/brass_encased_cross_connector","type":"create:item_application","ingredients":[{"item":"create:brass_casing"},{"item":"create_connected:cross_connector"}],"results":[{"item":"create_connected:brass_encased_cross_connector"}],"preserveStates":["create:axis"],"keepHeldItem":true}

@@ -1,0 +1,1 @@
+{"id":"create_connected:stonecutting/copycat_slab_from_zinc_stonecutting","type":"create:stonecutting","ingredients":[{"item":"create:zinc_ingot"}],"results":[{"item":"create_connected:copycat_slab","count":2}],"processingTime":50}

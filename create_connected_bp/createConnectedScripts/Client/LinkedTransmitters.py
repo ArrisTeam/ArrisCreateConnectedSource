@@ -2,6 +2,7 @@
 
 from ..CreateSDK.ClientFilterDisplay import isBlockItem, registerDisplayDrop, unregisterDisplayDrop
 from ..CreateSDK.Ecs import System, registerSystem
+from ..CreateSDK.FrequencyHolders import client as frequencyHolders
 from ..CreateSDK.ItemData import deserializeItemDict
 from ..CreateSDK.LinkDisplay import (BLOCK_CENTER, BLOCK_SCALE, FLAT_ITEM_SIZE, FLAT_PUSH, ITEM_SCALE, UPRIGHT,
                                      javaRotation, molangValues, placardItemAngles, placardItemUp)
@@ -214,6 +215,8 @@ def _registerValueBoxes(ext):
 
 def registerLinkedTransmittersClient(ctx):
     registerBlocks(ctx.ext)
+    for block in Rules.BLOCKS:
+        frequencyHolders.register(block)
     _registerValueBoxes(ctx.ext)
     _registerSystem()
     _registerHandleSystem()
