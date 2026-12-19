@@ -8,6 +8,7 @@ from ..CreateSDK.Funnels import FunnelContainerHandler
 from ..CreateSDK.Inventory import HopperIOHelper, isContainer
 from ..CreateSDK.Log import diagnostic
 from ..CreateSDK.RemovalGuards import isGuardedRemoval, isSourceSnapshotLocked
+from ..CreateSDK.ServerBoilers import isIrrelevantNeighborChange
 from ..CreateSDK.ServerFilterSlots import applyFilterSlot
 from ..CreateSDK.ServerInteractions import onBlock
 from ..CreateSDK.ServerKinetics import ServerWorld
@@ -307,20 +308,22 @@ def _registerSystem():
                     _hoppers.tick(pos, entity.dimensionId, _hopperInsert(entity), _hopperExtract(entity))
 
 
-def _refreshAt(args):
+def _bridgeAt(args):
     if args.get("blockName") != InventoryPorts.BRIDGE:
-        return
-    entity = ServerWorld().getEntityByPos((args["posX"], args["posY"], args["posZ"]), args["dimensionId"])
-    if entity is not None:
-        _schedule(entity)
+        return None
+    return ServerWorld().getEntityByPos((args["posX"], args["posY"], args["posZ"]), args["dimensionId"])
 
 
 def _onNeighborChanged(args):
-    _refreshAt(args)
+    entity = _bridgeAt(args)
+    if entity is not None and not isIrrelevantNeighborChange(args):
+        _pending[entity.id] = (entity, REFRESH_TRIES)
 
 
 def _onStrengthChanged(args):
-    _refreshAt(args)
+    entity = _bridgeAt(args)
+    if entity is not None:
+        _schedule(entity)
 
 
 def registerInventoryBridges(ctx):

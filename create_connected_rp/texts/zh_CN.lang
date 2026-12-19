@@ -638,3 +638,4 @@ tile.create_connected:copycat_board_s60.name=伪装薄板
 tile.create_connected:copycat_board_s61.name=伪装薄板
 tile.create_connected:copycat_board_s62.name=伪装薄板
 tile.create_connected:copycat_board_s63.name=伪装薄板
+craftingScreen.tab.create_connected=机械动力：创意传动

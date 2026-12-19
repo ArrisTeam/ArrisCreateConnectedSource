@@ -6,6 +6,7 @@ from ..CreateSDK.Faces import directedWrench, neighbor, opposite, targetDirectio
 from ..CreateSDK.Funnels import FunnelContainerHandler
 from ..CreateSDK.Inventory import HopperIOHelper, isContainer
 from ..CreateSDK.Log import diagnostic
+from ..CreateSDK.ServerBoilers import isIrrelevantNeighborChange
 from ..CreateSDK.ServerKinetics import ServerWorld
 from ..CreateSDK.ServerPlacements import PlacementRules, getAuxFromBlockStates
 from ..QuModLibs.Server import levelId, serverApi
@@ -210,21 +211,22 @@ def _forget(entity):
     _hoppers.clearCache(tuple(entity.blockPos))
 
 
-def _refreshAt(args, posKeys):
+def _portAt(args):
     if args.get("blockName") != InventoryPorts.PORT:
-        return
-    pos = tuple(args[key] for key in posKeys)
-    entity = ServerWorld().getEntityByPos(pos, args["dimensionId"])
-    if entity is not None:
-        _schedule(entity)
+        return None
+    return ServerWorld().getEntityByPos((args["posX"], args["posY"], args["posZ"]), args["dimensionId"])
 
 
 def _onNeighborChanged(args):
-    _refreshAt(args, ("posX", "posY", "posZ"))
+    entity = _portAt(args)
+    if entity is not None and not isIrrelevantNeighborChange(args):
+        _pending[entity.id] = (entity, REFRESH_TRIES)
 
 
 def _onStrengthChanged(args):
-    _refreshAt(args, ("posX", "posY", "posZ"))
+    entity = _portAt(args)
+    if entity is not None:
+        _schedule(entity)
 
 
 def registerInventoryPorts(ctx):

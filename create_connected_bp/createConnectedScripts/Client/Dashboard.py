@@ -103,20 +103,22 @@ class _Hud(object):
     def __init__(self):
         self.tick = 0
         self.cycle = 0
-        self.displaying = False
+        self.shown = None
+        self.sentAt = 0
 
     def update(self):
         self.tick += 1
         if self.tick % Dashboard.LAZY_TICK:
             return
         status = self._status()
-        game = compFactory.CreateGame(levelId)
         if status:
-            game.SetTipMessage(_str(status))
+            if status != self.shown or self.tick - self.sentAt >= Dashboard.RENEW_TICKS:
+                compFactory.CreateGame(levelId).SetTipMessage(_str(status))
+                self.shown, self.sentAt = status, self.tick
             self.cycle += Dashboard.LAZY_TICK
-        elif self.displaying:
-            game.SetTipMessage("")
-        self.displaying = bool(status)
+        elif self.shown is not None:
+            compFactory.CreateGame(levelId).SetTipMessage("")
+            self.shown = None
 
     def _status(self):
         playerId = clientApi.GetLocalPlayerId()

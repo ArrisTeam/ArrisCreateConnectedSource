@@ -4,11 +4,14 @@ from ..CreateSDK.Funnels import FunnelContainerRegistry
 from ..CreateSDK.Inventory import afterNativeWrite, extractFromSlot, getAllSlots, getContainerSize, insertItem
 from ..CreateSDK.ServerKinetics import ServerWorld
 from ..QuModLibs.Server import levelId, serverApi
-from ..Shared.InventoryPorts import planExtraction
+from ..Shared.InventoryPorts import LazySlots, isStocked, planExtraction
 
 compFactory = serverApi.GetEngineCompFactory()
 
+EMPTY_TRUSTED = 20
+EMPTY_LIMIT = 512
 _busy = set()
+_empty = {}
 
 
 def _guarded(default):
@@ -41,13 +44,19 @@ def insert(pos, dimensionId, target, itemDict, simulate):
 @_guarded(dict)
 def extract(pos, dimensionId, target, itemComp, amount, simulate, predicate=None, exactly=False):
     targetPos, face = target
-    handler = FunnelContainerRegistry.get(_blockNameAt(targetPos, dimensionId))
+    blockName = _blockNameAt(targetPos, dimensionId)
+    handler = FunnelContainerRegistry.get(blockName)
     if handler is not None:
         result = _extractFromHandler(handler, targetPos, dimensionId, itemComp, amount, simulate, predicate, exactly,
                                      face)
         if result is not None:
             return result
-    return _extractFromContainer(handler, targetPos, dimensionId, itemComp, amount, simulate, predicate, exactly)
+    elif _stillEmpty(targetPos, dimensionId, blockName):
+        return {}
+    items, result = _extractFromContainer(handler, targetPos, dimensionId, itemComp, amount, simulate, predicate, exactly)
+    if handler is None and not result:
+        _rememberEmpty(targetPos, dimensionId, blockName, items)
+    return result
 
 
 def _extractFromHandler(handler, targetPos, dimensionId, itemComp, amount, simulate, predicate, exactly, face):
@@ -76,14 +85,13 @@ def _extractFromContainer(handler, targetPos, dimensionId, itemComp, amount, sim
     slots = handler.getExtractableSlots(targetPos, dimensionId, itemComp) if handler is not None else None
     if slots is None:
         slots = range(itemComp.GetContainerSize(targetPos, dimensionId) or 0)
-    items = [(slot, itemComp.GetContainerItem(targetPos, slot, dimensionId, True)) for slot in slots]
+    items = LazySlots(slots, lambda slot: itemComp.GetContainerItem(targetPos, slot, dimensionId, True))
     plan, template, total = planExtraction(items, amount, predicate, exactly)
     if template is None or total <= 0:
-        return {}
+        return items, {}
     if not simulate:
-        current = dict(items)
         for slot, take in plan:
-            item = dict(current[slot])
+            item = dict(items.seen[slot])
             left = item.get("count", 0) - take
             if left > 0:
                 item["count"] = left
@@ -93,7 +101,46 @@ def _extractFromContainer(handler, targetPos, dimensionId, itemComp, amount, sim
             for slot, _take in plan:
                 handler.onSlotChanged(targetPos, dimensionId, slot, itemComp)
     template["count"] = total
-    return template
+    return items, template
+
+
+def _holdsNothing(data):
+    items = data.get("Items") if isinstance(data, dict) else None
+    return isinstance(items, list) and not items
+
+
+def _emptyByNbt(pos, dimensionId):
+    blockInfo = compFactory.CreateBlockInfo(levelId)
+    data = blockInfo.GetBlockEntityData(dimensionId, pos)
+    if not _holdsNothing(data):
+        return False
+    if "pairx" not in data:
+        return True
+    x, z = [value.get("__value__") if isinstance(value, dict) else value for value in (data["pairx"], data.get("pairz"))]
+    if x is None or z is None:
+        return False
+    return _holdsNothing(blockInfo.GetBlockEntityData(dimensionId, (int(x), pos[1], int(z))))
+
+
+def _stillEmpty(pos, dimensionId, blockName):
+    key = (dimensionId, tuple(pos))
+    record = _empty.get(key)
+    if record is None:
+        return False
+    if record[0] == blockName and record[1] > 0 and _emptyByNbt(pos, dimensionId):
+        record[1] -= 1
+        return True
+    del _empty[key]
+    return False
+
+
+def _rememberEmpty(pos, dimensionId, blockName, items):
+    if not items.slots or len(items.seen) < len(items.slots) or any(isStocked(item) for item in items.seen.values()) \
+            or not _emptyByNbt(pos, dimensionId):
+        return
+    if len(_empty) >= EMPTY_LIMIT:
+        _empty.clear()
+    _empty[(dimensionId, tuple(pos))] = [blockName, EMPTY_TRUSTED]
 
 
 @_guarded(0)

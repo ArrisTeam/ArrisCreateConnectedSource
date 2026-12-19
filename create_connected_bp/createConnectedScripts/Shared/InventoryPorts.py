@@ -28,6 +28,24 @@ def sameKind(a, b):
             and (a.get("userData") or {}) == (b.get("userData") or {}))
 
 
+class LazySlots(object):
+
+    def __init__(self, slots, read):
+        self.slots = list(slots)
+        self.seen = {}
+        self._read = read
+
+    def __iter__(self):
+        for slot in self.slots:
+            if slot not in self.seen:
+                self.seen[slot] = self._read(slot)
+            yield slot, self.seen[slot]
+
+
+def isStocked(item):
+    return bool(item) and item.get("count", 0) > 0 and item.get("newItemName") not in (None, "", "minecraft:air")
+
+
 def planExtraction(slots, amount, predicate=None, exactly=False):
     skipped = set()
     while True:

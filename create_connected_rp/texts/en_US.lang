@@ -638,3 +638,4 @@ tile.create_connected:copycat_board_s60.name=Copycat Board
 tile.create_connected:copycat_board_s61.name=Copycat Board
 tile.create_connected:copycat_board_s62.name=Copycat Board
 tile.create_connected:copycat_board_s63.name=Copycat Board
+craftingScreen.tab.create_connected=Create: Connected

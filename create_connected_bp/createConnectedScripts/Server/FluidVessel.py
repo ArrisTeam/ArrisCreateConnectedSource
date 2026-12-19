@@ -11,8 +11,7 @@ from ..CreateSDK.RemovalGuards import isGuardedRemoval, isSourceSnapshotLocked
 from ..CreateSDK.ServerInteractions import onBlock
 from ..CreateSDK.ServerKinetics import ServerWorld
 from ..CreateSDK.ServerPlacements import PlacementRules, getAuxFromBlockStates
-from ..CreateSDK.ServerBoilers import (applyBoilerAttachments, countBoilerAttachmentsAt, fillBoiler,
-                                       isIrrelevantNeighborChange, tickBoiler)
+from ..CreateSDK.ServerBoilers import applyBoilerAttachments, countBoilerAttachmentsAt, fillBoiler, tickBoiler
 from ..CreateSDK.ServerRedstone import getBlockStates, horizontalPlacementFacing
 from ..QuModLibs.Server import levelId, serverApi
 from ..Shared import Connectivity, FluidVessel
@@ -246,6 +245,18 @@ def toggleWindows(entity):
     _playWrenchRotateSound(pos, dimensionId=dimensionId)
 
 
+def _cellsWithAttachments(cells, dimensionId):
+    blockInfo, inside, out = compFactory.CreateBlockInfo(levelId), set(cells), []
+    for cell in cells:
+        for name in FluidVessel.DIRECTIONS:
+            neighbor = FluidVessel.offset(cell, name)
+            if neighbor not in inside and (blockInfo.GetBlockNew(neighbor, dimensionId) or {}).get("name") \
+                    in FluidVessel.BOILER_ATTACHMENTS:
+                out.append(cell)
+                break
+    return out
+
+
 def evaluateBoiler(pos, dimensionId, seen=None):
     entity = _entity(pos, dimensionId)
     controller = _controllerOf(entity) if entity is not None else None
@@ -257,7 +268,8 @@ def evaluateBoiler(pos, dimensionId, seen=None):
             return
         seen.add((dimensionId, controllerPos))
     wasBoiler = controller.isBoiler()
-    engines, whistles, whistlePositions = countBoilerAttachmentsAt(controller.boilerCells(controllerPos), dimensionId)
+    cells = _cellsWithAttachments(controller.boilerCells(controllerPos), dimensionId)
+    engines, whistles, whistlePositions = countBoilerAttachmentsAt(cells, dimensionId)
     boiler = applyBoilerAttachments(controller, controllerPos, dimensionId, engines, whistles, whistlePositions)
     key = (dimensionId, controllerPos)
     if boiler:
@@ -275,7 +287,8 @@ def _onAttachmentsChanged(pos, dimensionId):
 
 
 def _onNeighborChanged(args):
-    if args.get("blockName") not in FluidVessel.BLOCKS or isIrrelevantNeighborChange(args):
+    if args.get("blockName") not in FluidVessel.BLOCKS \
+            or not FluidVessel.mayChangeAttachments(args.get("fromBlockName"), args.get("toBlockName")):
         return
     _reevaluate.add((args["dimensionId"], (args["posX"], args["posY"], args["posZ"])))
 

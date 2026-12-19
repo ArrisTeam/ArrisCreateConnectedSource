@@ -24,6 +24,7 @@ PLACE_PRIORITY = -10
 CHARGED_PLACEMENT_TICKS = 20
 _FACE_OFFSETS = ((0, -1, 0), (0, 1, 0), (0, 0, -1), (0, 0, 1), (-1, 0, 0), (1, 0, 0))
 _chargedPlacements = {}
+_unsaved = set()
 
 
 def _signalAt(blockPos, dimensionId):
@@ -81,6 +82,17 @@ def _applyKinetics(entity, comp):
         ServerWorld().notify("consumer:reactivate", entity.id)
 
 
+def _save(entity, comp):
+    _unsaved.discard(entity.id)
+    comp._markDirty("charge")
+
+
+def _flush(comp):
+    entity = comp.entity
+    if entity is not None and entity.id in _unsaved:
+        _save(entity, comp)
+
+
 def _writeStates(entity, comp, level=None, discharging=None):
     level = comp.level if level is None else level
     discharging = bool(comp.discharging) if discharging is None else discharging
@@ -98,6 +110,7 @@ def _writeStates(entity, comp, level=None, discharging=None):
         blockPos, {KineticBattery.LEVEL_STATE: level, KineticBattery.POWERED_STATE: discharging}, dimensionId)
     comp.level = level
     comp.discharging = discharging
+    _save(entity, comp)
     _applyKinetics(entity, comp)
     if kineticSystem:
         serverWorld.scheduleTick(blockPos, dimensionId, 1, _reattach)
@@ -114,6 +127,7 @@ def _reattach(blockPos, dimensionId):
 def setCharge(entity, charge):
     comp = entity.getComponent(KineticBattery.COMPONENT)
     comp.charge = max(0.0, min(KineticBattery.MAX_CHARGE, float(charge)))
+    _save(entity, comp)
     comp.shownCharge = KineticBattery.chargeHours(comp.charge)
     _writeStates(entity, comp, level=KineticBattery.crudeLevel(comp.charge))
 
@@ -132,9 +146,10 @@ def _tick(entity, ticks):
     network = entity.getComponent("NetworkComponent")
     if comp is None or network is None:
         return
-    if ticks % KineticBattery.SYNC_TICKS == 0:
+    if (ticks + hash(entity.id)) % KineticBattery.SYNC_TICKS == 0:
         comp.shownCharge = KineticBattery.chargeHours(comp.charge)
         comp.loaded = network.networkStress > 0
+        _flush(comp)
     if network.getSpeed() == 0 or not network.hasNetwork():
         return
     producer = entity.getComponent("StressProducerComponent")
@@ -143,7 +158,8 @@ def _tick(entity, ticks):
                                        network.networkStress, network.networkCapacity, generated)
     if charge == comp.charge:
         return
-    comp.charge = charge
+    comp._data["charge"] = charge
+    _unsaved.add(entity.id)
     level = KineticBattery.crudeLevel(charge)
     if level != comp.level:
         _writeStates(entity, comp, level=level)
@@ -172,6 +188,16 @@ def _registerSystem():
             comp.level = int(states.get(KineticBattery.LEVEL_STATE, 0) or 0)
             comp.discharging = bool(states.get(KineticBattery.POWERED_STATE))
             ServerWorld().scheduleTick(tuple(entity.blockPos), entity.dimensionId, 1, _settle)
+
+        def onEntityRemoved(self, entity):
+            _unsaved.discard(entity.id)
+            super(CreateConnectedKineticBatterySystem, self).onEntityRemoved(entity)
+
+        def onEntitySilentRemoved(self, entity):
+            if entity.id in _unsaved:
+                _unsaved.discard(entity.id)
+                self._world.persistEntity(entity, onlyDirty=True)
+            super(CreateConnectedKineticBatterySystem, self).onEntitySilentRemoved(entity)
 
         def update(self, dt=0):
             self._ticks += 1
@@ -357,6 +383,7 @@ def _registerDisplaySource(ext):
 
 
 def registerKineticBattery(ctx):
+    _unsaved.clear()
     registerBlocks(ctx.ext)
     registerValueBoxes(ctx.ext)
     splitShafts.register(KineticBattery.KINETIC_BATTERY, _modifier)
@@ -365,6 +392,8 @@ def registerKineticBattery(ctx):
     listenServerEvent("ServerPlaceBlockEntityEvent", _onPlaced)
     onBlock(KineticBattery.KINETIC_BATTERY, deployerUsable=True)(_useBattery)
     onMatch(_holdsChargedBattery, priority=PLACE_PRIORITY, itemName=KineticBattery.CHARGED_BATTERY)(_placeChargedBattery)
+    if ctx.hasCapability("snapshot_flush"):
+        ctx.ext.registerSnapshotFlush(KineticBattery.COMPONENT, _flush)
     if ctx.hasCapability("threshold_targets"):
         ctx.ext.redstone.registerThresholdTarget(KineticBattery.KINETIC_BATTERY, _thresholdTarget, unit=KineticBattery.UNIT)
     if ctx.hasCapability("display_sources"):

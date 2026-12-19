@@ -20,6 +20,7 @@ AIR = {"name": "minecraft:air"}
 CREATIVE_BREAK_TICKS = 2
 
 _creativeBreaks = {}
+_tearing = set()
 
 
 def _blockAt(pos, dimensionId):
@@ -191,12 +192,21 @@ def _onTryDestroy(args):
         _creativeBreaks[(args["dimensionId"], (args["x"], args["y"], args["z"]))] = CREATIVE_BREAK_TICKS
 
 
+def _clearPart(pos, dimensionId, oldBlockHandling):
+    key = (dimensionId, tuple(pos))
+    _tearing.add(key)
+    try:
+        _setBlock(pos, dimensionId, AIR, oldBlockHandling)
+    finally:
+        _tearing.discard(key)
+
+
 def _onBlockRemove(args):
     name = args.get("fullName", "")
     if name not in (KineticBridge.BRIDGE, KineticBridge.DESTINATION):
         return
     pos, dimensionId = (args["x"], args["y"], args["z"]), args["dimension"]
-    if isGuardedRemoval(pos, dimensionId) or isSourceSnapshotLocked(pos, dimensionId):
+    if (dimensionId, pos) in _tearing or isGuardedRemoval(pos, dimensionId) or isSourceSnapshotLocked(pos, dimensionId):
         return
     facing = _facingOfStates(getBlockStatesFromAux(name, args.get("auxValue", 0)))
     if facing is None:
@@ -204,12 +214,12 @@ def _onBlockRemove(args):
     if name == KineticBridge.BRIDGE:
         destinationPos = KineticBridge.destinationOf(pos, facing)
         if _isPart(destinationPos, dimensionId, KineticBridge.DESTINATION, facing):
-            _setBlock(destinationPos, dimensionId, AIR, 0)
+            _clearPart(destinationPos, dimensionId, 0)
         return
     sourcePos = KineticBridge.sourceOf(pos, facing)
     if _isPart(sourcePos, dimensionId, KineticBridge.BRIDGE, facing):
         creative = _creativeBreaks.pop((dimensionId, pos), None) is not None
-        _setBlock(sourcePos, dimensionId, AIR, 0 if creative else 1)
+        _clearPart(sourcePos, dimensionId, 0 if creative else 1)
 
 
 def registerKineticBridge(ctx):

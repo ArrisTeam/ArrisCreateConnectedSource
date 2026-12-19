@@ -8,6 +8,11 @@ from .InventoryPorts import BRIDGE, BRIDGE_COMPONENT, PORT
 onFilterDestroyed = None
 
 
+def _notifyFilterDestroyed(callback, behaviour):
+    if callback is not None:
+        callback(behaviour)
+
+
 class CreateConnectedInventoryPortComponent(Component):
     powered = Field(default=False, persistent=True)
     attached = Field(default=False)
@@ -44,8 +49,7 @@ class CreateConnectedBridgeNegativeFilter(FilteringBehaviour):
         _mirrorFilter(self, "negative")
 
     def destroy(self):
-        if onFilterDestroyed is not None:
-            onFilterDestroyed(self)
+        _notifyFilterDestroyed(onFilterDestroyed, self)
 
 
 class CreateConnectedBridgePositiveFilter(FilteringBehaviour):
@@ -54,8 +58,7 @@ class CreateConnectedBridgePositiveFilter(FilteringBehaviour):
         _mirrorFilter(self, "positive")
 
     def destroy(self):
-        if onFilterDestroyed is not None:
-            onFilterDestroyed(self)
+        _notifyFilterDestroyed(onFilterDestroyed, self)
 
 
 class CreateConnectedInventoryPortWrench(Behaviour, IWrenchable):

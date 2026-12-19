@@ -6,6 +6,7 @@ VESSEL = "create_connected:fluid_vessel"
 CREATIVE_VESSEL = "create_connected:creative_fluid_vessel"
 BLOCKS = (VESSEL, CREATIVE_VESSEL)
 COMPONENT = "CreateConnectedFluidVesselComponent"
+BOILER_ATTACHMENTS = ("create:steam_engine", "create:steam_whistle")
 
 MAX_WIDTH = 3
 MAX_LENGTH = 32
@@ -38,6 +39,10 @@ def maxLength(axis, width):
 
 def capacity(width, length):
     return width * width * length * PER_BLOCK
+
+
+def mayChangeAttachments(before, after):
+    return before is None or after is None or before in BOILER_ATTACHMENTS or after in BOILER_ATTACHMENTS
 
 
 def placementAxis(clickedAxis, sneaking, playerFacing):
