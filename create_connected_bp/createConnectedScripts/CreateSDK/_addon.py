@@ -4,7 +4,7 @@ ADDON_TAG = "create_connected"
 ADDON_NAME = "机械动力：创意传动（基岩移植）"
 REQUIRES_HOST = True
 
-BUILT_AGAINST = (1, 0, 77)
+BUILT_AGAINST = (2, 0, 0)
 API_VERSION = 3
 
 SERVER_CAPABILITIES = frozenset([
@@ -45,6 +45,7 @@ SERVER_CAPABILITIES = frozenset([
     "controller_binding_target",
     "custom_filter_items",
     "deployer_block_use",
+    "deployer_placed_block",
     "deployer_recipe_search",
     "deployer_recipe_search_bodies",
     "deployer_scripted_placement",
@@ -109,6 +110,7 @@ SERVER_CAPABILITIES = frozenset([
     "reverse_water_wheel_flow",
     "schedule_conditions",
     "schematic_belts",
+    "schematic_block_item_counts",
     "schematic_block_item_lists",
     "schematic_block_items",
     "schematic_block_rules",
@@ -123,6 +125,7 @@ SERVER_CAPABILITIES = frozenset([
     "super_glue_mutation",
     "threshold_targets",
     "transported_items_view",
+    "unmovable_blocks",
     "value_box_icons",
     "value_box_rotate",
     "value_box_row_label",
@@ -137,6 +140,7 @@ CLIENT_CAPABILITIES = frozenset([
     "arm_points",
     "attribute_filter_provider",
     "basin_block_family",
+    "basin_display_capacity",
     "belt_custom_casings",
     "blaze_burner_fuel_burn_time",
     "blaze_burner_fuels",

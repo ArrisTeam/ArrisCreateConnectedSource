@@ -30,6 +30,15 @@ def offset(pos, delta):
     return (pos[0] + delta[0], pos[1] + delta[1], pos[2] + delta[2])
 
 
+def layerPlacement(controller, width, height, face, placedPos):
+    if width == 1 or face not in (0, 1):
+        return None
+    y = controller[1] + height if face == 1 else controller[1] - 1
+    if y != placedPos[1]:
+        return None
+    return [(controller[0] + dx, y, controller[2] + dz) for dx in range(width) for dz in range(width)]
+
+
 def vaultMask(connections):
     vault = {VAULT_FACE_OF[name]: bool(connections.get(name)) for name in DIRECTIONS}
     return "".join("1" if vault[name] else "0" for name in VAULT_MASK_ORDER)

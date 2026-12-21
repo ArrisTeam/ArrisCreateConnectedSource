@@ -25,6 +25,7 @@ STEPS = [
     ("copycats", "Server.Copycats:registerCopycats", None),
     ("fan_catalysts", "Server.FanCatalysts:registerFanCatalysts", "fan_builtin_catalysts"),
     ("harvest_tools", "Server.HarvestTools:registerHarvestTools", None),
+    ("silk_touch", "Server.SilkTouch:registerSilkTouch", None),
     ("redstone_consumers", "Server.RedstoneConsumers:registerRedstoneConsumers", "redstone_signals"),
     ("item_blocks", "Server.ItemBlocks:registerItemBlocks", None),
 ]

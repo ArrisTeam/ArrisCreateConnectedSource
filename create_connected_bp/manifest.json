@@ -5,9 +5,9 @@
     "description": "移植自 Lysine 的 JE 模组 Create: Connected（github.com/hlysine/create_connected）：给机械动力补充传动、红石、物流与拟态方块。按 GNU AGPL-3.0 授权，不提供任何担保。",
     "uuid": "bd7e4d33-d843-47d7-9067-1a421e8b148a",
     "version": [
-      1,
+      2,
       0,
-      77
+      0
     ],
     "min_engine_version": [
       1,
@@ -21,9 +21,9 @@
       "description": "",
       "uuid": "43af91c0-dcae-4f47-8ae6-5216d669a1f5",
       "version": [
-        1,
+        2,
         0,
-        77
+        0
       ]
     }
   ]

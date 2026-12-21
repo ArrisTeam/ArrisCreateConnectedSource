@@ -1,12 +1,16 @@
 # -*- coding: utf-8 -*-
 
+from ..ArrisKit.Server.LayerPlacement import placeLayerSoon
+from ..CreateSDK.ContraptionStorage import registerMultiBlockContainer, registerSnapshotRestore
 from ..CreateSDK.Ecs import System, registerSystem
 from ..CreateSDK.Funnels import FunnelContainerHandler
 from ..CreateSDK.Inventory import HopperIOHelper, getMaxStackSize
+from ..CreateSDK.KineticPlacement import isPlayerSneaking
 from ..CreateSDK.Log import diagnostic
 from ..CreateSDK.RemovalGuards import isGuardedRemoval, isSourceSnapshotLocked
 from ..CreateSDK.ServerBoilers import isIrrelevantNeighborChange
 from ..CreateSDK.ServerKinetics import ServerWorld
+from ..CreateSDK.ServerPlacements import PlacementRules
 from ..QuModLibs.Server import levelId, serverApi
 from ..Shared import Connectivity, ItemSilo
 from ..Shared.InventoryPorts import planExtraction
@@ -275,12 +279,13 @@ class CreateConnectedItemSiloHandler(FunnelContainerHandler):
         structure = _structureOf(containerPos, dimensionId)
         if structure is None:
             return {}
-        plan, template, total = planExtraction(structure.look(), amount, predicate, exactly)
+        _plan, template, total = planExtraction(structure.look(), amount, predicate, exactly)
         if template is None or total <= 0:
             return {}
-        if not simulate:
-            _take(structure, template, total, False)
-        template["count"] = total
+        taken = sum(moved for _comp, moved in _take(structure, template, total, simulate))
+        if taken <= 0:
+            return {}
+        template["count"] = taken
         return template
 
     def getContainerSize(self, containerPos, dimensionId, itemComp):
@@ -299,6 +304,8 @@ class CreateConnectedItemSiloHandler(FunnelContainerHandler):
         items = comp.items
         item = items[slot % SLOTS]
         if not item or item.get("count", 0) <= 0 or amount <= 0:
+            return 0
+        if comp.extractLocal(item, 1, True) <= 0:
             return 0
         taken = min(amount, item["count"])
         if not simulate:
@@ -374,6 +381,23 @@ def _registerSystem():
                     _hoppers.tick(tuple(entity.blockPos), entity.dimensionId, _hopperInsert(entity), _hopperExtract(entity))
 
 
+class CreateConnectedItemSiloPlacement(PlacementRules):
+    BLOCK_ID = ItemSilo.SILO
+
+    def onPlace(self, args):
+        face, playerId = args.get("face", -1), args.get("entityId", "")
+        if face not in (0, 1) or isPlayerSneaking(args) or not playerId or compFactory.CreatePlayer(playerId) is None:
+            return
+        placed, dimensionId = (args["x"], args["y"], args["z"]), args.get("dimensionId", 0)
+        clicked = ItemSilo.offset(placed, (0, -1 if face == 1 else 1, 0))
+        part = _World(dimensionId).part(clicked)
+        if part is None:
+            return
+        layer = ItemSilo.layerPlacement(part.controller or clicked, part.width, part.height, face, placed)
+        if layer:
+            placeLayerSoon(playerId, dimensionId, ItemSilo.SILO, 0, layer, placed, face)
+
+
 def _scanHoppers(entity):
     _hoppers.scanNeighbors(tuple(entity.blockPos), entity.dimensionId)
     _fed["stale"] = True
@@ -398,7 +422,7 @@ def _onCellRemoved(entity):
     center = (pos[0] + 0.5, pos[1] + 0.5, pos[2] + 0.5)
     for item in comp.iterStacks():
         itemComp.SpawnItemToLevel(item, dimensionId, center)
-    comp.items = []
+    comp.replaceItems([])
 
 
 def _onNeighborChanged(args):
@@ -409,6 +433,10 @@ def _onNeighborChanged(args):
         _rescan[entity.id] = entity
 
 
+def _onRestored(entity, _comp, _snapshot):
+    _unchecked.add((entity.dimensionId, tuple(entity.blockPos)))
+
+
 def registerItemSilo(ctx):
     for container in (_structures, _rescan):
         container.clear()
@@ -417,5 +445,7 @@ def registerItemSilo(ctx):
     result = ctx.ext.registerFunnelContainer(ItemSilo.SILO, _handler, "self")
     if not (result or {}).get("ok"):
         diagnostic("item silo not registered as funnel container: %s" % (result or {}).get("error"))
+    registerMultiBlockContainer(ItemSilo.SILO, ItemSilo.COMPONENT, "radius")
+    registerSnapshotRestore(ItemSilo.COMPONENT, _onRestored)
     _registerSystem()
     listenServerEvent("BlockNeighborChangedServerEvent", _onNeighborChanged)

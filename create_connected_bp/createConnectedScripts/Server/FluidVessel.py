@@ -1,5 +1,7 @@
 # -*- coding: utf-8 -*-
 
+from ..ArrisKit.Server.LayerPlacement import placeLayerSoon
+from ..CreateSDK.ContraptionStorage import registerMultiBlockContainer, registerSnapshotRestore
 from ..CreateSDK.DirectedPlacement import _playWrenchRotateSound
 from ..CreateSDK.Ecs import Behaviour, System, registerSystem
 from ..CreateSDK.FluidContainers import FluidContainerRegistry
@@ -22,8 +24,6 @@ compFactory = serverApi.GetEngineCompFactory()
 
 SYSTEM_PRIORITY = 536
 BOILER_DISPLAY_SOURCE = "create:boiler"
-CREATIVE_GAME_TYPE = 1
-DEDUCT_DELAY = 0.1
 _unchecked = set()
 _pending = set()
 _reevaluate = set()
@@ -380,51 +380,17 @@ def _onPlace(args, blockName):
         _tryMultiPlace(args, blockName, aux, clicked, clickedFace, placed)
 
 
-def _layerToPlace(blockName, clicked, clickedFace, placed, dimensionId, face):
-    part = _World(dimensionId, blockName).part(clicked)
-    if part is None:
-        return None
-    layer = FluidVessel.layerPlacement(part.axis, part.controller or clicked, part.width, part.height, clickedFace, placed)
-    if not layer:
-        return None
-    blockInfo = compFactory.CreateBlockInfo(levelId)
-    out = []
-    for pos in layer:
-        if pos == placed or (blockInfo.GetBlockNew(pos, dimensionId) or {}).get("name") in FluidVessel.BLOCKS:
-            continue
-        if not blockInfo.MayPlace(blockName, pos, face, dimensionId):
-            return None
-        out.append(pos)
-    return out
-
-
 def _tryMultiPlace(args, blockName, aux, clicked, clickedFace, placed):
     playerId = args.get("entityId", "")
     if not playerId or compFactory.CreatePlayer(playerId) is None:
         return
     dimensionId = args.get("dimensionId", 0)
-    toPlace = _layerToPlace(blockName, clicked, clickedFace, placed, dimensionId, args.get("face", -1))
-    if not toPlace:
+    part = _World(dimensionId, blockName).part(clicked)
+    if part is None:
         return
-    creative = compFactory.CreateGame(levelId).GetPlayerGameType(playerId) == CREATIVE_GAME_TYPE
-    itemComp = compFactory.CreateItem(playerId)
-    slot = itemComp.GetSelectSlotId()
-    if not creative and (itemComp.GetPlayerItem(0, slot, True) or {}).get("count", 0) < len(toPlace) + 1:
-        return
-    blockInfo = compFactory.CreateBlockInfo(levelId)
-    placedCount = 0
-    for pos in toPlace:
-        if blockInfo.SetBlockNew(pos, {"name": blockName, "aux": aux}, 0, dimensionId):
-            placedCount += 1
-    if creative or placedCount <= 0:
-        return
-
-    def deduct():
-        hand = compFactory.CreateItem(playerId).GetPlayerItem(0, slot, True) or {}
-        if hand.get("newItemName") == blockName:
-            compFactory.CreateItem(playerId).SetInvItemNum(slot, max(hand.get("count", 0) - placedCount, 0))
-
-    compFactory.CreateGame(levelId).AddTimer(DEDUCT_DELAY, deduct)
+    layer = FluidVessel.layerPlacement(part.axis, part.controller or clicked, part.width, part.height, clickedFace, placed)
+    if layer:
+        placeLayerSoon(playerId, dimensionId, blockName, aux, layer, placed, args.get("face", -1), FluidVessel.BLOCKS)
 
 
 class CreateConnectedFluidVesselPlacement(PlacementRules):
@@ -528,8 +494,14 @@ def _useCreativeVessel(ctx):
     return _onUse(ctx, True)
 
 
+def _onRestored(entity, _comp, _snapshot):
+    _unchecked.add((entity.dimensionId, tuple(entity.blockPos)))
+
+
 def registerFluidVessel(ctx):
     registerBlocks(ctx.ext, onAttachmentsChanged=_onAttachmentsChanged)
+    registerMultiBlockContainer(FluidVessel.BLOCKS, FluidVessel.COMPONENT, "width")
+    registerSnapshotRestore(FluidVessel.COMPONENT, _onRestored)
     _registerSystem()
     listenServerEvent("BlockNeighborChangedServerEvent", _onNeighborChanged)
     if ctx.hasCapability("display_sources"):

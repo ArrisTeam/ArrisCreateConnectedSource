@@ -153,5 +153,7 @@ def registerCrossConnectors(ctx):
     registerBlocks(ctx.ext)
     for name in CrossConnectors.BLOCKS:
         registerForwarding(name, _passes)
+    if ctx.hasCapability("schematic_block_items"):
+        ctx.ext.schematic.registerBlockItems(dict.fromkeys(CrossConnectors.ENCASED, CrossConnectors.CROSS_CONNECTOR))
     listenServerEvent("ServerPlaceBlockEntityEvent", _onPlaced)
     listenServerEvent("BlockRemoveServerEvent", _onBlockRemove)

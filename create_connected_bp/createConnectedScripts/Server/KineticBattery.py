@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 
+from ..CreateSDK.ContraptionStorage import registerSnapshotRestore
 from ..CreateSDK.Ecs import System, registerSystem
 from ..CreateSDK.FluidTankUse import _replaceOrGiveItem, checkCooldown, handItem, isCreative
 from ..CreateSDK.KineticPlacement import (VANILLA_REPLACEABLE_BLOCKS, _getNearestLookingDirection, _getPreferredFacing,
@@ -124,12 +125,16 @@ def _reattach(blockPos, dimensionId):
         kineticSystem.restartKinetics(entity)
 
 
+def _updateLevel(entity, comp):
+    comp.shownCharge = KineticBattery.chargeHours(comp.charge)
+    _writeStates(entity, comp, level=KineticBattery.crudeLevel(comp.charge))
+
+
 def setCharge(entity, charge):
     comp = entity.getComponent(KineticBattery.COMPONENT)
     comp.charge = max(0.0, min(KineticBattery.MAX_CHARGE, float(charge)))
     _save(entity, comp)
-    comp.shownCharge = KineticBattery.chargeHours(comp.charge)
-    _writeStates(entity, comp, level=KineticBattery.crudeLevel(comp.charge))
+    _updateLevel(entity, comp)
 
 
 def setDirection(blockPos, dimensionId, direction):
@@ -212,10 +217,15 @@ def _settle(blockPos, dimensionId):
     entity, comp = _batteryAt(blockPos, dimensionId)
     if comp is None:
         return
-    comp.shownCharge = KineticBattery.chargeHours(comp.charge)
     if _chargedPlacements.pop((tuple(blockPos), dimensionId), None) is not None:
         setCharge(entity, KineticBattery.MAX_CHARGE)
+    elif not isSourceSnapshotLocked(blockPos, dimensionId):
+        _updateLevel(entity, comp)
     _applyKinetics(entity, comp)
+
+
+def _onRestored(entity, _comp, _snapshot):
+    ServerWorld().scheduleTick(tuple(entity.blockPos), entity.dimensionId, 1, _settle)
 
 
 def _onStrengthChanged(args):
@@ -387,6 +397,7 @@ def registerKineticBattery(ctx):
     registerBlocks(ctx.ext)
     registerValueBoxes(ctx.ext)
     splitShafts.register(KineticBattery.KINETIC_BATTERY, _modifier)
+    registerSnapshotRestore(KineticBattery.COMPONENT, _onRestored)
     _registerSystem()
     listenServerEvent("BlockStrengthChangedServerEvent", _onStrengthChanged)
     listenServerEvent("ServerPlaceBlockEntityEvent", _onPlaced)
