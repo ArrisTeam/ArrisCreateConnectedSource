@@ -8,3 +8,5 @@ _b1 = ModuleBinding('Content.Server.Helpers.SourceSnapshotGuard')
 
 isGuardedRemoval = _b0.bind('isGuardedRemoval')
 isSourceSnapshotLocked = _b1.bind('isSourceSnapshotLocked')
+installSourceSnapshotGuard = _b1.bind('installSourceSnapshotGuard')
+releaseSourceSnapshotGuard = _b1.bind('releaseSourceSnapshotGuard')

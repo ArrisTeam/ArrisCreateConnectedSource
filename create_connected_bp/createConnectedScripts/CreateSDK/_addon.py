@@ -4,7 +4,7 @@ ADDON_TAG = "create_connected"
 ADDON_NAME = "机械动力：创意传动（基岩移植）"
 REQUIRES_HOST = True
 
-BUILT_AGAINST = (1, 0, 76)
+BUILT_AGAINST = (1, 0, 77)
 API_VERSION = 3
 
 SERVER_CAPABILITIES = frozenset([
@@ -17,6 +17,7 @@ SERVER_CAPABILITIES = frozenset([
     "basin_filling_real_aux",
     "basin_processing_providers",
     "basin_recipe_apply_hook",
+    "basin_recipe_apply_hook_bodies",
     "basin_recipe_executor",
     "belt_custom_casings",
     "blaze_burner_fuel_burn_time",
@@ -45,6 +46,7 @@ SERVER_CAPABILITIES = frozenset([
     "custom_filter_items",
     "deployer_block_use",
     "deployer_recipe_search",
+    "deployer_recipe_search_bodies",
     "deployer_scripted_placement",
     "depot_block_family",
     "display_item_throughput",
@@ -60,6 +62,7 @@ SERVER_CAPABILITIES = frozenset([
     "fan_entity_handlers",
     "fan_extension_catalysts",
     "fan_item_entity_handlers",
+    "fan_item_entity_handlers_bodies",
     "fan_process_entity",
     "fan_processing_types",
     "fan_transparent_blocks",
@@ -147,6 +150,7 @@ CLIENT_CAPABILITIES = frozenset([
     "contraption_basin_contents",
     "contraption_depot_items",
     "contraption_interactions",
+    "contraption_mounted_visual_uniforms",
     "contraption_mounted_visuals",
     "contraption_palette_block_poses",
     "custom_filter_items",
@@ -180,6 +184,7 @@ CLIENT_CAPABILITIES = frozenset([
     "jei_catalysts",
     "jei_hide_recipes",
     "jei_sandpaper_polishing",
+    "lit_fluid_column",
     "open_fluid_column",
     "outline",
     "portable_interfaces",

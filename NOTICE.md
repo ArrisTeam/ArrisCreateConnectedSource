@@ -5,6 +5,7 @@
 
 - 原作：Copyright (C) Lysine（hlysine）与 Create: Connected 的贡献者
 - 移植与基岩版实现：Copyright (C) 2026 ArrisTeam（棱花Arris）
+- `createConnectedScripts/Tiangong/`（与天工开物的联动脚本）：由天工开物团队提供，ArrisTeam 整理
 
 本作品按 GNU Affero General Public License 第 3 版（AGPL-3.0）授权，原作的附加条款同样适用，两者都在 [LICENSE](LICENSE) 里。
 本作品不提供任何担保。

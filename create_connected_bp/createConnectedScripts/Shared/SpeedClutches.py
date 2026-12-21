@@ -52,6 +52,12 @@ def nextCoupling(blockName, speed, overstressed, uncoupled, threshold, direction
     return not coupled
 
 
+def placementFacing(preferred, looking, sneaking):
+    if preferred is not None and not sneaking:
+        return preferred ^ 1
+    return looking if sneaking else looking ^ 1
+
+
 def modifier(facing, uncoupled, face):
     return 0.0 if uncoupled and face == facing else 1.0
 

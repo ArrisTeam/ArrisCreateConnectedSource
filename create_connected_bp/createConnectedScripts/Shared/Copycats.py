@@ -74,6 +74,10 @@ def permutations(shape):
     return combos
 
 
+def appearanceStates(shape):
+    return [(name, list(values)) for name, values in SHAPES[shape].items()]
+
+
 def boardFaces(states):
     return [face for face, state in FACE_STATES.items() if states.get(state)]
 
@@ -86,20 +90,8 @@ def itemCount(shape, states):
     return 1
 
 
-SLOT_COUNT = 64
-
-
 def shapeOf(blockName):
-    if blockName in SHAPES:
-        return blockName
-    base, sep, index = (blockName or "").rpartition("_s")
-    if sep and base in SHAPES and index.isdigit() and int(index) < SLOT_COUNT:
-        return base
-    return None
-
-
-def blockNames(shape):
-    return [shape] + ["%s_s%d" % (shape, slot) for slot in range(SLOT_COUNT)]
+    return blockName if blockName in SHAPES else None
 
 
 FACES = ("down", "up", "north", "south", "west", "east")
@@ -207,7 +199,7 @@ def stackTarget(clickedName, clickedStates, targetName, targetStates, itemName, 
         return None
     for adjacent, name, states, hit in ((False, clickedName, clickedStates, tuple(click)),
                                         (True, targetName, targetStates, localHit(face, click))):
-        if shapeOf(name) != itemName:
+        if name != itemName:
             continue
         if itemName == SLAB and slabMerges(states, face, hit):
             out = dict(states)

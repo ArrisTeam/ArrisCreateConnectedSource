@@ -62,6 +62,7 @@ class PulseGeneratorUi(ScreenNodeWrapper):
         param = param or {}
         self.blockPos = [int(v) for v in (param.get("pos") or ())]
         self.dimensionId = int(param.get("dimensionId") or 0)
+        self._movingSubmit = param.get("movingSubmit")
         self._rows = Model.normalize(param.get("rows"))
         self._initial = list(self._rows)
         self._hover = None
@@ -109,9 +110,14 @@ class PulseGeneratorUi(ScreenNodeWrapper):
             self._revalidate()
 
     def _send(self):
-        if not self.blockPos or self._rows == self._initial:
+        if self._rows == self._initial:
             return
-        Call(CONFIGURE_API, list(self.blockPos), self.dimensionId, [list(row) for row in self._rows])
+        self._initial = list(self._rows)
+        rows = [list(row) for row in self._rows]
+        if self._movingSubmit:
+            self._movingSubmit(rows)
+        elif self.blockPos:
+            Call(CONFIGURE_API, list(self.blockPos), self.dimensionId, rows)
 
 
     def _row(self, row):

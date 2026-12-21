@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 
-from ..CreateSDK.ClientFluidUse import _isSneaking, registerItemUseOnInterceptor
+from ..CreateSDK.ClientFluidUse import _isSneaking, registerBlocks, registerItemUseOnInterceptor
 from ..CreateSDK.ClientKinetics import getBlockStatesFromAux
 from ..CreateSDK.Copycats import addShape
 from ..QuModLibs.Client import clientApi, levelId
@@ -28,7 +28,7 @@ def _intercept(args):
     if not itemName or itemName in _WRENCHES:
         return False
     sneaking = _isSneaking()
-    if Copycats.shapeOf(blockName) == Copycats.FENCE_GATE and not sneaking:
+    if blockName == Copycats.FENCE_GATE and not sneaking:
         return True
     if itemName not in (Copycats.SLAB, Copycats.BOARD):
         return False
@@ -46,5 +46,6 @@ def _itemCounter(shape):
 
 def registerCopycatsClient(ctx):
     for shape in Copycats.SHAPES:
-        addShape(shape, itemCount=_itemCounter(shape))
+        addShape(shape, itemCount=_itemCounter(shape), states=Copycats.appearanceStates(shape))
     registerItemUseOnInterceptor(_intercept)
+    registerBlocks([Copycats.FENCE_GATE])

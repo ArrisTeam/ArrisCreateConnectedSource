@@ -5,7 +5,8 @@ from ..CreateSDK.FluidTankUse import checkCooldown
 from ..CreateSDK.KineticPlacement import _getNearestLookingDirection
 from ..CreateSDK.LinkedTransmitterServer import _isCreativeMode, _playWrenchRemoveSound, giveItemToPlayer, playWorldSound
 from ..CreateSDK.Log import diagnostic
-from ..CreateSDK.ServerCopycats import isConnectionException, isFaceSturdy, isFenceGate, isWall, setShapeSneakWrench
+from ..CreateSDK.ServerCopycats import (isConnectionException, isFaceSturdy, isFenceGate, isWall, setShapeSneakWrench,
+                                        statesChanged)
 from ..CreateSDK.ServerInteractions import onBlock, onMatch
 from ..CreateSDK.ServerPlacements import PlacementRules, getAuxFromBlockStates
 from ..CreateSDK.ServerRedstone import horizontalPlacementFacing
@@ -35,7 +36,10 @@ def _states(pos, dimensionId):
 
 
 def _setStates(pos, dimensionId, states):
-    return compFactory.CreateBlockState(levelId).SetBlockStates(tuple(pos), states, dimensionId)
+    if not compFactory.CreateBlockState(levelId).SetBlockStates(tuple(pos), states, dimensionId):
+        return False
+    statesChanged(dimensionId, tuple(pos))
+    return True
 
 
 def _offset(pos, side):
@@ -64,11 +68,13 @@ def _boardSneakWrench(playerId, blockPos, dimensionId, blockName, args):
     removed = Copycats.boardRemovedFace(states, face, _click(args))
     if removed is None:
         return False
+    removedState = Copycats.FACE_STATES[removed]
+    states = dict(states)
+    states[removedState] = False
+    if not _setStates(blockPos, dimensionId, states) or _states(blockPos, dimensionId).get(removedState, True):
+        return True
     if not _isCreativeMode(playerId):
         giveItemToPlayer(playerId, {"newItemName": Copycats.BOARD, "count": 1}, dimensionId)
-    states = dict(states)
-    states[Copycats.FACE_STATES[removed]] = False
-    _setStates(blockPos, dimensionId, states)
     _playWrenchRemoveSound(blockPos, dimensionId=dimensionId)
     return True
 
@@ -125,14 +131,13 @@ def _placementClass(shape):
 
 
 def _onPlaced(args):
-    if Copycats.shapeOf(args.get("fullName")) != Copycats.FENCE_GATE:
+    if args.get("fullName") != Copycats.FENCE_GATE:
         return
     _refreshGate((args["x"], args["y"], args["z"]), args.get("dimensionId", 0), power=True)
 
 
 def _isFence(blockName):
-    return Copycats.shapeOf(blockName) == Copycats.FENCE or (
-        blockName.startswith("minecraft:") and blockName.endswith("_fence"))
+    return blockName == Copycats.FENCE or (blockName.startswith("minecraft:") and blockName.endswith("_fence"))
 
 
 def _fenceConnects(pos, dimensionId, side):
@@ -215,8 +220,7 @@ def _schedule(pos, dimensionId):
 
 
 def _onNeighborChanged(args):
-    shape = Copycats.shapeOf(args.get("blockName"))
-    if shape not in (Copycats.FENCE, Copycats.FENCE_GATE):
+    if args.get("blockName") not in (Copycats.FENCE, Copycats.FENCE_GATE):
         return
     if args.get("neighborPosY") != args.get("posY"):
         return
@@ -224,7 +228,7 @@ def _onNeighborChanged(args):
 
 
 def _onStrengthChanged(args):
-    if Copycats.shapeOf(args.get("blockName")) != Copycats.FENCE_GATE:
+    if args.get("blockName") != Copycats.FENCE_GATE:
         return
     _refreshGate((args["posX"], args["posY"], args["posZ"]), args.get("dimensionId", 0), power=True)
 
@@ -232,7 +236,7 @@ def _onStrengthChanged(args):
 def _useGate(ctx):
     if ctx.handItemName in _WRENCHES:
         return False
-    if ctx.sneaking and not ctx.isEmpty():
+    if ctx.sneaking and not ctx.isEmpty:
         return False
     if not checkCooldown(ctx.playerId, ctx.blockPos):
         return True
@@ -280,17 +284,15 @@ def _registerTransforms(ctx):
     for shape in Copycats.SHAPES:
         if not Copycats.SHAPES[shape]:
             continue
-        transform = _transform(shape)
-        for name in Copycats.blockNames(shape):
-            result = ctx.ext.schematic.registerStateTransform(name, transform)
-            if not (result or {}).get("ok"):
-                diagnostic("copycat state transform not registered: %s %s" % (name, (result or {}).get("error")))
-                return
+        result = ctx.ext.schematic.registerStateTransform(shape, _transform(shape))
+        if not (result or {}).get("ok"):
+            diagnostic("copycat state transform not registered: %s %s" % (shape, (result or {}).get("error")))
+            return
 
 
 def registerShapes():
     for shape in Copycats.SHAPES:
-        addShape(shape, itemCount=_itemCounter(shape))
+        addShape(shape, itemCount=_itemCounter(shape), states=Copycats.appearanceStates(shape))
 
 
 def registerCopycats(ctx):
@@ -298,8 +300,7 @@ def registerCopycats(ctx):
     setShapeSneakWrench(Copycats.BOARD, _boardSneakWrench)
     for shape in (Copycats.SLAB, Copycats.BEAM, Copycats.VERTICAL_STEP, Copycats.BOARD, Copycats.FENCE):
         _placementClass(shape)
-    for name in Copycats.blockNames(Copycats.FENCE_GATE):
-        onBlock(name)(_useGate)
+    onBlock(Copycats.FENCE_GATE)(_useGate)
     onMatch(_isStackUse, priority=STACK_PRIORITY)(_stack)
     listenServerEvent("EntityPlaceBlockAfterServerEvent", _onPlaced)
     listenServerEvent("BlockNeighborChangedServerEvent", _onNeighborChanged)

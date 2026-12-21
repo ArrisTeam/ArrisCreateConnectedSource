@@ -1,8 +1,10 @@
 # -*- coding: utf-8 -*-
 
 from ..CreateSDK.Ecs import System, registerSystem
-from ..CreateSDK.KineticPlacement import DirectionalKineticPlacement
+from ..CreateSDK.KineticPlacement import (_getNearestLookingDirection, _getPreferredFacing, facingToAux,
+                                          isPlayerSneaking)
 from ..CreateSDK.ServerKinetics import KineticConnectSystem, ServerWorld
+from ..CreateSDK.ServerPlacements import PlacementRules
 from ..CreateSDK.ServerRedstone import getBlockStates
 from ..CreateSDK.SplitShafts import server as splitShafts
 from ..QuModLibs.Server import levelId, serverApi
@@ -15,12 +17,27 @@ SYSTEM_PRIORITY = 5
 SETTLE_TICKS = 2
 
 
-class CentrifugalClutchPlacement(DirectionalKineticPlacement):
+def _place(name, args):
+    preferred = _getPreferredFacing((args["x"], args["y"], args["z"]), args["dimensionId"],
+                                    compFactory.CreateBlockInfo(levelId))
+    facing = SpeedClutches.placementFacing(
+        SpeedClutches.FACE_NAMES.index(preferred) if preferred in SpeedClutches.FACE_NAMES else None,
+        int(_getNearestLookingDirection(args)), isPlayerSneaking(args))
+    args["auxData"] = facingToAux(name, SpeedClutches.FACE_NAMES[facing])
+
+
+class CentrifugalClutchPlacement(PlacementRules):
     BLOCK_ID = SpeedClutches.CENTRIFUGAL
 
+    def onPlace(self, args):
+        _place(self.BLOCK_ID, args)
 
-class FreewheelClutchPlacement(DirectionalKineticPlacement):
+
+class FreewheelClutchPlacement(PlacementRules):
     BLOCK_ID = SpeedClutches.FREEWHEEL
+
+    def onPlace(self, args):
+        _place(self.BLOCK_ID, args)
 
 
 def _modifier(entity, face, sourceFace):
