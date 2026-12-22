@@ -23,6 +23,7 @@ STEPS = [
     ("linked_transmitters", "Server.LinkedTransmitters:registerLinkedTransmitters", "redstone_links"),
     ("fluid_vessel", "Server.FluidVessel:registerFluidVessel", None),
     ("copycats", "Server.Copycats:registerCopycats", None),
+    ("copycat_materials", "Shared.Copycats:registerCopycatMaterials", None),
     ("fan_catalysts", "Server.FanCatalysts:registerFanCatalysts", "fan_builtin_catalysts"),
     ("harvest_tools", "Server.HarvestTools:registerHarvestTools", None),
     ("silk_touch", "Server.SilkTouch:registerSilkTouch", None),

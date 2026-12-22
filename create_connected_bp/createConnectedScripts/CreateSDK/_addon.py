@@ -4,7 +4,7 @@ ADDON_TAG = "create_connected"
 ADDON_NAME = "机械动力：创意传动（基岩移植）"
 REQUIRES_HOST = True
 
-BUILT_AGAINST = (2, 0, 0)
+BUILT_AGAINST = (2, 0, 2)
 API_VERSION = 3
 
 SERVER_CAPABILITIES = frozenset([

@@ -21,4 +21,5 @@ STEPS = [
     ("linked_transmitters", "Client.LinkedTransmitters:registerLinkedTransmittersClient", None),
     ("fluid_vessel", "Client.FluidVessel:registerFluidVesselClient", None),
     ("copycats", "Client.Copycats:registerCopycatsClient", None),
+    ("copycat_materials", "Shared.Copycats:registerCopycatMaterials", None),
 ]

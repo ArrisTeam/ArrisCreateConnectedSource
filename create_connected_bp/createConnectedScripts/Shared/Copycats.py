@@ -336,3 +336,9 @@ def _transformStairs(out, states, transform):
     out[CARDINAL_STATE] = facing
     out[VERTICAL_HALF_STATE] = half
     return out
+
+
+def registerCopycatMaterials(ctx):
+    from ..CreateSDK.Copycats import limitNamespaceMaterials
+    from .FanCatalysts import ALL_CATALYSTS
+    limitNamespaceMaterials("create_connected", ALL_CATALYSTS)
