@@ -21,6 +21,7 @@ MAX_DELAY = OverstressClutch.COMPONENT + ":maxDelay"
 _CLUTCH_POWERED = OverstressClutch.COMPONENT + ":powered"
 _BRAKE_POWERED = Brake.COMPONENT + ":powered"
 _PIN = "_pin"
+_LAST_SPEED = "_lastSpeed"
 
 _CRANK_CAPACITY = 8.0
 _POSITIVE_FACE = {"y": 1, "z": 3, "x": 5}
@@ -153,8 +154,10 @@ def advance(name, states, fields, result, powered, roll=0):
     if name == KineticBattery.KINETIC_BATTERY:
         edits = _advanceBattery(fields, result, powered)
     elif name in SpeedClutches.BLOCKS:
-        uncoupled = SpeedClutches.nextCoupling(
-            name, result.get("theoreticalSpeed", 0.0), stalled, bool(states.get(SpeedClutches.UNCOUPLED_STATE)),
+        lastSpeed, speed = fields.get(_LAST_SPEED), result.get("theoreticalSpeed", 0.0)
+        fields[_LAST_SPEED] = speed
+        uncoupled = SpeedClutches.judge(
+            name, lastSpeed, speed, stalled, bool(states.get(SpeedClutches.UNCOUPLED_STATE)),
             fields.get(THRESHOLD, SpeedClutches.DEFAULT_THRESHOLD), fields.get(DIRECTION, SpeedClutches.DEFAULT_DIRECTION))
         if uncoupled is not None:
             edits[SpeedClutches.UNCOUPLED_STATE] = uncoupled

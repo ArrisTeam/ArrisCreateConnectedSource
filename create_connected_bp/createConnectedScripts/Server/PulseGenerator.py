@@ -2,20 +2,25 @@
 
 import random
 
+from ..CreateSDK.ContraptionStorage import registerSnapshotRestore
 from ..CreateSDK.Diodes import shapeOutput
 from ..CreateSDK.Ecs import System, registerSystem
 from ..CreateSDK.Faces import diodeInputFace, diodeOutputFace, latchSideFaces
+from ..CreateSDK.Log import diagnostic
 from ..CreateSDK.ServerInteractions import onBlock
 from ..CreateSDK.ServerKinetics import ServerWorld
 from ..CreateSDK.ServerPlacements import PlacementRules, getAuxFromBlockStates
 from ..CreateSDK.ServerRedstone import (breakIfNoRigidFloor, getBlockStates, hasRigidFloor, horizontalPlacementFacing,
-                                        inputFrom, writeStates)
+                                        inputFrom, rebuild, writeStates)
 from ..CreateSDK.ServerRpc import positional, rpcEndpoint
 from ..CreateSDK.WorldEffects import particleAt
-from ..QuModLibs.Server import AllowCall, Call, InjectHttpPlayerId, serverApi
+from ..QuModLibs.Server import AllowCall, Call, InjectHttpPlayerId, levelId, serverApi
 from ..Shared import PulseGenerator
 from ..Shared.PulseGeneratorEcs import registerBlocks
+from . import Advancements
 from .EventListen import listenServerEvent
+
+compFactory = serverApi.GetEngineCompFactory()
 
 SYSTEM_PRIORITY = 43
 SAVE_INTERVAL = 20
@@ -24,6 +29,10 @@ SMOKE_SPREAD = 0.1
 WRENCH = "create:wrench"
 OPEN_API = "CreateConnectedOpenPulseGenerator"
 _TEXT = (type(""), type(u""))
+_AIR = {"name": "minecraft:air", "aux": 0}
+_DESTROY = 1
+_DEPLOYED_FACING = {2: "north", 3: "south", 4: "west", 5: "east"}
+_VERTICAL_DEPLOYED_FACING = "west"
 
 _units = {}
 _byPos = {}
@@ -51,10 +60,15 @@ def _forget(entityId):
 
 
 def _signalTo(blockPos, dimensionId, face):
-    unit = _byPos.get((tuple(blockPos), dimensionId))
-    if unit is None or face != unit.outputFace:
+    pos = tuple(blockPos)
+    unit = _byPos.get((pos, dimensionId))
+    if unit is not None:
+        return unit.machine.published if face == unit.outputFace else 0
+    states = getBlockStates(pos, dimensionId) or {}
+    facing = states.get(PulseGenerator.FACING_STATE)
+    if facing not in PulseGenerator.HORIZONTAL_FACINGS or face != diodeOutputFace(facing):
         return 0
-    return unit.machine.published
+    return int(states.get(PulseGenerator.SIGNAL_STATE, 0) or 0)
 
 
 def _flush(comp):
@@ -90,6 +104,11 @@ def _load(entity):
     unit.saved = comp.runtime
     _units[entity.id] = unit
     _byPos[(pos, entity.dimensionId)] = unit
+
+
+def _onRestored(entity, _comp, _snapshot):
+    if entity.id in _units:
+        _load(entity)
 
 
 def _external(machine):
@@ -218,6 +237,8 @@ def _registerSystem():
                 _write(unit)
                 if unit.machine.overloaded:
                     _smoke(unit)
+                if unit.machine.endless:
+                    Advancements.awardOwner(entity)
                 comp = entity.getComponent(PulseGenerator.COMPONENT)
                 if comp is not None:
                     _save(unit, comp, self._tick)
@@ -240,8 +261,45 @@ class CreateConnectedPulseGeneratorPlacement(PlacementRules):
 
 
 def _onNeighborChanged(args):
-    if args.get("blockName") == PulseGenerator.BLOCK:
-        breakIfNoRigidFloor(args)
+    if args.get("blockName") != PulseGenerator.BLOCK or breakIfNoRigidFloor(args):
+        return
+    unit = _byPos.get(((args["posX"], args["posY"], args["posZ"]), args["dimensionId"]))
+    if unit is not None:
+        unit.machine.notified = True
+
+
+def _onDeployerPlaced(placed):
+    facing = _DEPLOYED_FACING.get(placed.face, _VERTICAL_DEPLOYED_FACING)
+    ServerWorld().scheduleTick(placed.pos, placed.dimensionId, 1, _settleDeployed, facing)
+
+
+def _settleDeployed(blockPos, dimensionId, facing):
+    if not hasRigidFloor(blockPos, dimensionId):
+        compFactory.CreateBlockInfo(levelId).SetBlockNew(blockPos, _AIR, _DESTROY, dimensionId, True, True)
+        return
+    states = dict(getBlockStates(blockPos, dimensionId) or {})
+    if states.get(PulseGenerator.FACING_STATE) != facing:
+        states[PulseGenerator.FACING_STATE] = facing
+        rebuild(blockPos, dimensionId, states)
+
+
+def _attachedBelow(cell):
+    return cell.direction == "down" if cell.blockName == PulseGenerator.BLOCK else None
+
+
+def _report(what, result):
+    if not (result or {}).get("ok"):
+        diagnostic("pulse generator %s not registered: %s" % (what, (result or {}).get("error")))
+
+
+def _registerPlacing(ctx):
+    ext = ctx.ext
+    if ctx.hasCapability("deployer_placed_block"):
+        _report("deployer placement", ext.deployers.registerPlacedBlock(PulseGenerator.BLOCK, _onDeployerPlaced))
+    if ctx.hasCapability("brittle_blocks"):
+        _report("brittle block", ext.registerBrittleBlock(PulseGenerator.BLOCK))
+    if ctx.hasCapability("contraption_movement_checks"):
+        _report("floor attachment", ext.contraptions.registerMovementChecks(PulseGenerator.BLOCK, attached=_attachedBelow))
 
 
 def registerPulseGenerator(ctx):
@@ -255,6 +313,8 @@ def registerPulseGenerator(ctx):
         ext.registerSnapshotFlush(PulseGenerator.COMPONENT, _flush)
     if ctx.hasCapability("schematic_block_rules"):
         ext.schematic.registerSafeFields(PulseGenerator.COMPONENT, ("program",))
+    registerSnapshotRestore(PulseGenerator.COMPONENT, _onRestored)
+    _registerPlacing(ctx)
     listenServerEvent("BlockNeighborChangedServerEvent", _onNeighborChanged)
     onBlock(PulseGenerator.BLOCK, cancelUI=True, sneakBypass=True)(_onUse)
     _registerEndpoint()

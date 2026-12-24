@@ -3,13 +3,12 @@
 from ..CreateSDK.Forwarding import forwardedEnds, register as registerForwarding
 from ..CreateSDK.KineticPlacement import (DIRECTIONS, _getNearestLookingDirection, _neighborHasShaftTowards,
                                           getBlockStatesFromAux, isPlayerSneaking)
-from ..CreateSDK.RemovalGuards import isGuardedRemoval, isSourceSnapshotLocked
 from ..CreateSDK.ServerKinetics import KineticConnectSystem, ServerWorld
 from ..CreateSDK.ServerPlacements import PlacementRules, getAuxFromBlockStates
 from ..CreateSDK.WorldEffects import blockDestroyParticle, playBlockBreakSound
 from ..QuModLibs.Server import levelId, serverApi
 from ..Shared import CrossConnectors
-from ..Shared.CrossConnectorsEcs import axisOf, registerBlocks
+from ..Shared.CrossConnectorsEcs import axisOf, registerBlocks, registerPickBoxes
 from .EventListen import listenServerEvent
 
 compFactory = serverApi.GetEngineCompFactory()
@@ -90,29 +89,31 @@ def _refreshPlaced(blockPos, dimensionId):
                            lambda direction: CrossConnectors.passes(axis, direction)))
 
 
-def _refreshRemoved(blockPos, dimensionId, axis):
-    serverWorld = ServerWorld()
-    ends = forwardedEnds(serverWorld, tuple(blockPos), dimensionId, lambda direction: CrossConnectors.passes(axis, direction))
-    kineticSystem = serverWorld.getSystem(KineticConnectSystem)
-    if not kineticSystem or not ends:
-        return
-    propagator = kineticSystem.getPropagator()
-    for entity in ends:
-        kineticSystem._detachKinetics(entity)
-        propagator.detachSource(entity)
-    positions = [(tuple(entity.blockPos), entity.dimensionId) for entity in ends]
-    serverWorld.scheduleTick(tuple(blockPos), dimensionId, 1, lambda pos, dim: _reattach(positions))
-
-
-def _reattach(positions):
+def relink(blockPos, dimensionId, axes):
     serverWorld = ServerWorld()
     kineticSystem = serverWorld.getSystem(KineticConnectSystem)
     if not kineticSystem:
         return
-    for pos, dimensionId in positions:
-        entity = serverWorld.getEntityByPos(pos, dimensionId)
-        if entity is not None:
-            kineticSystem.restartKinetics(entity)
+    ends = []
+    for axis in axes:
+        for entity in forwardedEnds(serverWorld, tuple(blockPos), dimensionId,
+                                    lambda direction, turned=axis: CrossConnectors.passes(turned, direction)):
+            if entity not in ends:
+                ends.append(entity)
+    propagator = kineticSystem.getPropagator()
+    for entity in ends:
+        kineticSystem._detachKinetics(entity)
+        propagator.detachSource(entity)
+    for entity in ends:
+        serverWorld.scheduleTick(tuple(entity.blockPos), entity.dimensionId, 1, _reattach)
+
+
+def _reattach(blockPos, dimensionId):
+    serverWorld = ServerWorld()
+    entity = serverWorld.getEntityByPos(blockPos, dimensionId)
+    kineticSystem = serverWorld.getSystem(KineticConnectSystem)
+    if entity is not None and kineticSystem:
+        kineticSystem.restartKinetics(entity)
 
 
 def _onPlaced(args):
@@ -126,12 +127,9 @@ def _onBlockRemove(args):
     name = args.get("fullName", "")
     if name not in CrossConnectors.BLOCKS:
         return
-    pos, dimensionId = (args["x"], args["y"], args["z"]), args["dimension"]
-    if isGuardedRemoval(pos, dimensionId) or isSourceSnapshotLocked(pos, dimensionId):
-        return
     axis = (getBlockStatesFromAux(name, args.get("auxValue", 0)) or {}).get(CrossConnectors.AXIS_STATE)
     if axis in ("x", "y", "z"):
-        _refreshRemoved(pos, dimensionId, axis)
+        relink((args["x"], args["y"], args["z"]), args["dimension"], (axis,))
 
 
 def uncase(entity):
@@ -151,6 +149,8 @@ def uncase(entity):
 
 def registerCrossConnectors(ctx):
     registerBlocks(ctx.ext)
+    if ctx.hasCapability("pick_boxes"):
+        registerPickBoxes("server")
     for name in CrossConnectors.BLOCKS:
         registerForwarding(name, _passes)
     if ctx.hasCapability("schematic_block_items"):

@@ -4,9 +4,10 @@ BRAKE = "create_connected:brake"
 COMPONENT = "CreateConnectedBrakeComponent"
 
 ACTIVE_STRESS = 16384.0
-SMOKE_INTERVAL = 5
-SMOKE_PARTICLE = "create:furnace_cart_smoke"
+SMOKE_INTERVAL = 7
+SMOKE_PARTICLE = "create_connected:brake_smoke"
 SMOKE_SETTING = "create_connected:brake_smoke"
+OVERPOWERED_RPM = 8
 
 
 def stressFor(powered):

@@ -11,10 +11,13 @@ LINES = 4
 LINE_HEIGHT = 10
 MAX_LINE_WIDTH = 90
 TARGET_ROWS, TARGET_WIDTH = 4, 15
+LINK_CHARS = 90
+STORED_CHARS = 256
 STATUS_SEPARATOR = u"   "
 LAZY_TICK = 4
+LAZY_PERIOD = LAZY_TICK + 1
 CYCLE_INTERVAL = 40
-RENEW_TICKS = 16
+RENEW_TICKS = 15
 SEAT_RANGE_SQ = 1.2
 ACTIVATE_HUD = u"正在向玩家HUD发送信息"
 DEACTIVATE_HUD = u"停止向玩家HUD发送信息"
@@ -39,6 +42,7 @@ GLOW_INK_SAC = "minecraft:glow_ink_sac"
 INK_SAC = "minecraft:ink_sac"
 NAME_TAG = "minecraft:name_tag"
 CLIPBOARD = "create:clipboard"
+WRENCH = "create:wrench"
 
 TILT = -66.80141
 TEXT_SCALE = 0.015625 * 0.52
@@ -53,6 +57,10 @@ def dyeOf(itemName):
         color = itemName[len("minecraft:"):-len("_dye")]
         return color if color in DYE_COLORS else None
     return None
+
+
+def useLooksAt(itemName):
+    return itemName in (CLIPBOARD, NAME_TAG, GLOW_INK_SAC, INK_SAC, WRENCH) or dyeOf(itemName) is not None
 
 
 def textColor(color, glowing):
@@ -79,17 +87,31 @@ def stripFormatting(text):
     return u"".join(out)
 
 
-def truncated(text, width, limit=MAX_LINE_WIDTH):
-    if width(text) <= limit:
-        return text
-    low, high = 0, len(text)
-    while low < high:
-        middle = (low + high + 1) // 2
-        if width(text[:middle]) <= limit:
-            low = middle
-        else:
-            high = middle - 1
-    return text[:low]
+_screenLines = {}
+_SCREEN_LINES_MAX = 512
+
+
+def screenLine(text, width, limit=MAX_LINE_WIDTH):
+    key = (text, width, limit)
+    cut = _screenLines.get(key)
+    if cut is None:
+        if len(_screenLines) >= _SCREEN_LINES_MAX:
+            _screenLines.clear()
+        cut = _screenLines[key] = _cutLine(text, width, limit)
+    return cut
+
+
+def _cutLine(text, width, limit):
+    total, space = 0, -1
+    for index, char in enumerate(text):
+        if char == u"\n":
+            return text[:index]
+        if char == u" ":
+            space = index
+        total += width(char)
+        if total > limit:
+            return text[:index if space < 0 else space]
+    return text
 
 
 def seatOf(pos, facing):
@@ -137,3 +159,32 @@ def boardRotation(facing):
 
 def boardScale():
     return TEXT_SCALE * PIXELS_PER_BOARD_SCALE
+
+
+def _turnByQuat(vec, quat):
+    x, y, z, w = quat
+    cx, cy, cz = y * vec[2] - z * vec[1], z * vec[0] - x * vec[2], x * vec[1] - y * vec[0]
+    return (vec[0] + 2.0 * (w * cx + y * cz - z * cy), vec[1] + 2.0 * (w * cy + z * cx - x * cz),
+            vec[2] + 2.0 * (w * cz + x * cy - y * cx))
+
+
+_mountedFrames = {}
+
+
+def mountedPose(facing, quat, center):
+    if facing not in _mountedFrames:
+        axes = [_rotY(_rotX(axis, TILT), _HORIZONTAL_ANGLE[facing]) for axis in ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0))]
+        _mountedFrames[facing] = (axes, [tuple(v - 0.5 for v in lineCenter(facing, line)) for line in range(LINES)])
+    axes, offsets = _mountedFrames[facing]
+    right, up, front = [_turnByQuat(axis, quat) for axis in axes]
+    level = math.hypot(right[0], up[0])
+    if level > 1e-6:
+        a, c = math.atan2(-front[1], front[2]), math.atan2(-up[0], right[0])
+    else:
+        a, c = math.atan2(up[2], up[1]), 0.0
+    rotation = (math.degrees(a), -math.degrees(math.atan2(front[0], level)), math.degrees(c))
+    places = []
+    for offset in offsets:
+        moved = _turnByQuat(offset, quat)
+        places.append((center[0] + moved[0], center[1] + moved[1], center[2] + moved[2]))
+    return rotation, places

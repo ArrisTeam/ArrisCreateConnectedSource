@@ -123,7 +123,7 @@ def phases(pos):
 
 def worldAlignedChannels(rpms):
     up, down, east, west, south, north = rpms
-    return (-up, -down, east, west, south, north)
+    return (-up, -down, -west, -east, south, north)
 
 
 def verticalChannels(createAxis, rpms):

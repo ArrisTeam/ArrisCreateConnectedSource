@@ -6,7 +6,8 @@ from ..CreateSDK.ServerPlacements import ClutchPlacement, getAuxFromBlockStates
 from ..QuModLibs.Server import levelId, serverApi
 from ..Shared import Brake, OverstressClutch
 from ..Shared.ClutchFamilyEcs import registerBlocks, registerValueBoxes
-from .EventListen import listenServerEvent
+from . import Advancements, NetworkPresence
+from .SignalWatch import beforeWrite, watchState
 
 compFactory = serverApi.GetEngineCompFactory()
 
@@ -46,13 +47,17 @@ class OverstressClutchPlacement(ClutchPlacement):
             args["auxData"] = aux
 
 
-def _applyBrakeStress(entity, powered):
-    entity.getComponent(Brake.COMPONENT).powered = powered
-    consumer = entity.getComponent("StressConsumerComponent")
-    stress = Brake.stressFor(powered)
-    if consumer is not None and float(consumer.baseStress or 0.0) != stress:
-        consumer.baseStress = stress
-        ServerWorld().notify("consumer:reactivate", entity.id)
+def _checkOverpowered(entity):
+    comp = entity.getComponent(Brake.COMPONENT)
+    if not comp.powered:
+        comp.overpowered = False
+        return
+    network = entity.getComponent("NetworkComponent")
+    if comp.overpowered or not comp.owner or network is None or abs(network.getSpeed()) <= Brake.OVERPOWERED_RPM:
+        return
+    if not NetworkPresence.isAwaited(entity):
+        comp.overpowered = True
+        Advancements.awardOwner(entity)
 
 
 def _switchClutch(entity, uncoupled):
@@ -61,6 +66,7 @@ def _switchClutch(entity, uncoupled):
     blockPos, dimensionId = tuple(entity.blockPos), entity.dimensionId
     if kineticSystem:
         kineticSystem._detachKinetics(entity)
+    beforeWrite(blockPos, dimensionId)
     _setBlockStates(blockPos, dimensionId, {"create:charged": uncoupled})
     rpmComp = entity.getComponent("RPMComponent")
     if rpmComp:
@@ -94,59 +100,43 @@ def setMaxDelay(blockPos, dimensionId, value):
     return True
 
 
-def _onStrengthChanged(args):
-    blockName = args.get("blockName", "")
-    if blockName != Brake.BRAKE and blockName != OverstressClutch.OVERSTRESS_CLUTCH:
-        return
-    powered = (args["newStrength"] or 0) > 0
-    if ((args["oldStrength"] or 0) > 0) == powered:
-        return
-    blockPos = (args["posX"], args["posY"], args["posZ"])
-    dimensionId = args["dimensionId"]
-    entity = ServerWorld().getEntityByPos(blockPos, dimensionId)
-    if blockName == Brake.BRAKE:
-        _setBlockStates(blockPos, dimensionId, {"create:charged": powered})
-        if entity:
-            _applyBrakeStress(entity, powered)
-        return
-    _setBlockStates(blockPos, dimensionId, {OverstressClutch.POWERED_STATE: powered})
-    if entity:
-        entity.getComponent(OverstressClutch.COMPONENT).powered = powered
-
-
-def _onPlaced(args):
-    blockName = args.get("blockName", "")
-    if blockName != Brake.BRAKE and blockName != OverstressClutch.OVERSTRESS_CLUTCH:
-        return
-    blockPos = (args["posX"], args["posY"], args["posZ"])
-    dimensionId = args["dimension"]
-    state = "create:charged" if blockName == Brake.BRAKE else OverstressClutch.POWERED_STATE
-    stored = bool(_blockStates(blockPos, dimensionId).get(state))
-    _onStrengthChanged({"blockName": blockName, "posX": blockPos[0], "posY": blockPos[1], "posZ": blockPos[2],
-                        "dimensionId": dimensionId, "oldStrength": 15 if stored else 0,
-                        "newStrength": _signalAt(blockPos, dimensionId)})
-
-
 def _entityWith(blockPos, dimensionId, component):
     entity = ServerWorld().getEntityByPos(tuple(blockPos), dimensionId)
     return entity if entity is not None and entity.getComponent(component) is not None else None
 
 
-def _syncBrake(blockPos, dimensionId):
+def _setBrakePowered(blockPos, dimensionId, powered):
+    _setBlockStates(blockPos, dimensionId, {"create:charged": powered})
+    _alignBrake(blockPos, dimensionId)
+
+
+def _alignBrake(blockPos, dimensionId):
     entity = _entityWith(blockPos, dimensionId, Brake.COMPONENT)
-    if entity is not None:
-        _applyBrakeStress(entity, bool(_blockStates(tuple(blockPos), dimensionId).get("create:charged")))
+    if entity is None:
+        return
+    powered = bool(_blockStates(tuple(blockPos), dimensionId).get("create:charged"))
+    entity.getComponent(Brake.COMPONENT).powered = powered
+    consumer = entity.getComponent("StressConsumerComponent")
+    if consumer is not None:
+        consumer.baseStress = Brake.stressFor(powered)
+        ServerWorld().notify("consumer:reactivate", entity.id)
 
 
-def _syncClutch(blockPos, dimensionId):
+def _setClutchPowered(blockPos, dimensionId, powered):
+    _setBlockStates(blockPos, dimensionId, {OverstressClutch.POWERED_STATE: powered})
     entity = _entityWith(blockPos, dimensionId, OverstressClutch.COMPONENT)
     if entity is not None:
-        _syncClutchFromBlock(entity)
+        entity.getComponent(OverstressClutch.COMPONENT).powered = powered
+        if powered:
+            resetClutch(entity)
 
 
-def _syncClutchFromBlock(entity):
+def _alignClutch(blockPos, dimensionId):
+    entity = _entityWith(blockPos, dimensionId, OverstressClutch.COMPONENT)
+    if entity is None:
+        return
     comp = entity.getComponent(OverstressClutch.COMPONENT)
-    states = _blockStates(tuple(entity.blockPos), entity.dimensionId)
+    states = _blockStates(tuple(blockPos), dimensionId)
     comp.powered = bool(states.get(OverstressClutch.POWERED_STATE))
     if states.get("create:charged"):
         comp.clutchState = OverstressClutch.UNCOUPLED
@@ -158,12 +148,15 @@ def _tickClutch(entity):
     comp = entity.getComponent(OverstressClutch.COMPONENT)
     state, delay, action = OverstressClutch.tick(comp.clutchState, comp.powered, _overstressed(entity), comp.delay,
                                                  comp.maxDelay)
+    if action and NetworkPresence.isAwaited(entity):
+        return
     if state != comp.clutchState:
         comp.clutchState = state
     if delay != comp.delay:
         comp.delay = delay
     if action == OverstressClutch.UNCOUPLE:
         _switchClutch(entity, True)
+        Advancements.awardOwner(entity)
     elif action == OverstressClutch.COUPLE:
         _switchClutch(entity, False)
 
@@ -173,9 +166,20 @@ def _registerSystems():
     class CreateConnectedBrakeSystem(System):
         requiredComponents = [Brake.COMPONENT]
 
+        def __init__(self, world):
+            super(CreateConnectedBrakeSystem, self).__init__(world)
+            self._ticks = 0
+
         def onEntityAdded(self, entity):
             super(CreateConnectedBrakeSystem, self).onEntityAdded(entity)
-            ServerWorld().scheduleTick(tuple(entity.blockPos), entity.dimensionId, 1, _syncBrake)
+            ServerWorld().scheduleTick(tuple(entity.blockPos), entity.dimensionId, 1, _alignBrake)
+
+        def update(self, dt=0):
+            self._ticks += 1
+            if self._ticks % Brake.SMOKE_INTERVAL == 0 and Advancements.attached():
+                for entity in list(self._matchedEntities):
+                    if entity.active:
+                        _checkOverpowered(entity)
 
     @registerSystem("ServerWorld", priority=SYSTEM_PRIORITY + 1)
     class CreateConnectedOverstressClutchSystem(System):
@@ -183,7 +187,7 @@ def _registerSystems():
 
         def onEntityAdded(self, entity):
             super(CreateConnectedOverstressClutchSystem, self).onEntityAdded(entity)
-            ServerWorld().scheduleTick(tuple(entity.blockPos), entity.dimensionId, 1, _syncClutch)
+            ServerWorld().scheduleTick(tuple(entity.blockPos), entity.dimensionId, 1, _alignClutch)
 
         def update(self, dt=0):
             for entity in list(self._matchedEntities):
@@ -195,5 +199,5 @@ def registerClutchFamily(ctx):
     registerBlocks(ctx.ext)
     registerValueBoxes(ctx.ext)
     _registerSystems()
-    listenServerEvent("BlockStrengthChangedServerEvent", _onStrengthChanged)
-    listenServerEvent("ServerPlaceBlockEntityEvent", _onPlaced)
+    watchState(Brake.BRAKE, "create:charged", _setBrakePowered)
+    watchState(OverstressClutch.OVERSTRESS_CLUTCH, OverstressClutch.POWERED_STATE, _setClutchPowered)

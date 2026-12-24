@@ -1,11 +1,11 @@
 # -*- coding: utf-8 -*-
 
-from ..CreateSDK.Ecs import Component
+from ..CreateSDK.Ecs import Component, Field
 from .ShearPin import POLE_BLOCKS, SHEAR_PIN
 
 
 class CreateConnectedShearPinComponent(Component):
-    pass
+    owner = Field(default="", persistent=True)
 
 
 def registerBlocks(ext):

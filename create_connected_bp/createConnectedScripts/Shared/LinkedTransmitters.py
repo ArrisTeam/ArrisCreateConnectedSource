@@ -14,6 +14,9 @@ FACING_STATE = "create:facing"
 POWERED_STATE = "create:powered"
 POWER_STATE = "create:power"
 LOCKED_STATE = "create_connected:locked"
+WRENCH = "create:wrench"
+LINKED_CONTROLLER = "create:linked_controller"
+HONEYCOMB = "minecraft:honeycomb"
 FACES = ("floor", "wall", "ceiling")
 HORIZONTAL = ("north", "east", "south", "west")
 
@@ -86,7 +89,8 @@ BUTTON_BOX = ((5, 0, 6), (11, 2, 10))
 BUTTON_PRESSED_BOX = ((5, 0, 6), (11, 1, 10))
 LEVER_BOX = ((5, 0, 4), (11, 6, 12))
 SLOT_SCALE = 0.4975
-SLOT_RADIUS = SLOT_SCALE / 2
+SLOT_RADIUS = SLOT_SCALE / 3.5
+_HULL_SLOT_RADIUS = SLOT_SCALE / 2
 _HIT_MARGIN = 0.01 / 16
 SIDES = {"down": 0, "up": 1, "north": 2, "south": 3, "west": 4, "east": 5}
 
@@ -140,7 +144,17 @@ def baseBox(block, face, facing, powered):
     return worldBox(box, face, facing)
 
 
-def hitsBase(face, facing, localHit):
+def pickBoxes(block, face, facing, powered):
+    return [low + high for low, high in (baseBox(block, face, facing, powered), transmitterBox(face, facing))]
+
+
+def pickSlots(face, facing, locked):
+    if locked:
+        return []
+    return [(slotCenter(face, facing, first, False), SLOT_RADIUS, plateSide(face, facing)) for first in (True, False)]
+
+
+def _outsideModule(face, facing, localHit):
     low, high = transmitterBox(face, facing)
     return not all(low[i] - _HIT_MARGIN <= localHit[i] <= high[i] + _HIT_MARGIN for i in range(3))
 
@@ -159,12 +173,45 @@ def slotCenter(face, facing, first, locked):
     return ((8.0 + dx * c + dz * s) / 16.0, y / 16.0, (8.0 + dz * c - dx * s) / 16.0)
 
 
-def hitSlot(face, facing, localHit):
-    for first in (False, True):
-        center = slotCenter(face, facing, first, False)
-        if math.sqrt(sum((localHit[axis] - center[axis]) ** 2 for axis in range(3))) < SLOT_RADIUS:
-            return first
-    return None
+BASE, MODULE, FIRST, SECOND = "base", "module", "first", "second"
+SLOTS = (FIRST, SECOND)
+
+
+def clickTarget(block, face, facing, localHit, dualHit=None, nearest=False):
+    centers = [slotCenter(face, facing, first, False) for first in (True, False)]
+    if dualHit is None:
+        first, base = _hullSlot(localHit, centers), _outsideModule(face, facing, localHit)
+    else:
+        toBase, toModule = [_apart(localHit, box) for box in pickBoxes(block, face, facing, False)]
+        base = toBase < toModule
+        first = None if base else dualHit(localHit, centers[0], centers[1], SLOT_SCALE, nearest)
+    if first is not None:
+        return FIRST if first else SECOND
+    return BASE if base else MODULE
+
+
+def _apart(point, box):
+    return sum(max(box[axis] - point[axis], 0.0, point[axis] - box[axis + 3]) ** 2 for axis in range(3))
+
+
+def _hullSlot(localHit, centers):
+    toFirst, toSecond = [math.sqrt(sum((localHit[axis] - center[axis]) ** 2 for axis in range(3))) for center in centers]
+    return toFirst < toSecond if min(toFirst, toSecond) < _HULL_SLOT_RADIUS else None
+
+
+def passesToItem(target, locked, sneaking, itemName):
+    if locked or itemName in (HONEYCOMB, WRENCH, LINKED_CONTROLLER) or target == BASE:
+        return False
+    return bool(sneaking) or target == MODULE
+
+
+_NORMALS = ((0, -1, 0), (0, 1, 0), (0, 0, -1), (0, 0, 1), (-1, 0, 0), (1, 0, 0))
+
+
+def deployerSlot(face, facing, clickedFace):
+    first, second = slotCenter(face, facing, True, False), slotCenter(face, facing, False, False)
+    normal = _NORMALS[clickedFace]
+    return sum((first[axis] - second[axis]) * normal[axis] for axis in range(3)) > 1e-6
 
 
 def plateSide(face, facing):
@@ -234,6 +281,22 @@ def fromVanillaLever(states, playerFacing):
     if direction.startswith("up_"):
         return "floor", _onAxis(direction[3:], playerFacing), powered
     return "ceiling", _onAxis(direction[5:], playerFacing), powered
+
+
+def converted(base, states, playerFacing):
+    if base == MAIN_ANALOG_LEVER:
+        face, facing, extra = states.get(FACE_STATE), states.get(FACING_STATE), {POWER_STATE: 0}
+    elif base == VANILLA_LEVER:
+        face, facing, powered = fromVanillaLever(states, playerFacing)
+        extra = {POWERED_STATE: powered}
+    elif base in BUTTON_FOR_VANILLA:
+        face, facing, _powered = fromVanillaButton(states, playerFacing)
+        extra = {POWERED_STATE: False}
+    else:
+        return None
+    if face not in FACES or facing not in HORIZONTAL:
+        return None
+    return linkedFor(base), dict(extra, **{FACE_STATE: face, FACING_STATE: facing, LOCKED_STATE: False})
 
 
 def toVanillaLever(face, facing, powered):

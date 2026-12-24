@@ -9,6 +9,7 @@ _AXIS_OFFSETS = {"y": ((0, 1, 0), (0, -1, 0)), "z": ((0, 0, 1), (0, 0, -1)), "x"
 class CreateConnectedKineticBatteryComponent(Component):
     charge = Field(default=0.0, persistent=True)
     direction = Field(default=KineticBattery.DEFAULT_DIRECTION, persistent=True, synced=True)
+    owner = Field(default="", persistent=True)
     shownCharge = Field(default=0.0, synced=True)
     loaded = Field(default=False, synced=True)
     level = Field(default=0, synced=True)
@@ -34,7 +35,7 @@ def registerBlocks(ext):
 
     ext.registerComponent(CreateConnectedKineticBatteryComponent)
     ext.registerBlock(KineticBattery.KINETIC_BATTERY, components=[
-        (SixFacingComponent,), (NetworkComponent,), (RPMComponent,), (ParticleEffectComponent, 0.225, 0.35),
+        (SixFacingComponent,), (NetworkComponent,), (RPMComponent,), (ParticleEffectComponent, 0.75, 0.65),
         (StressProducerComponent, KineticBattery.STRESS_CAPACITY, 0.0), (StressConsumerComponent, 0.0),
         (ShaftConnectComponent, _axisConnect()), (CreateConnectedKineticBatteryComponent,),
     ], behaviours=list(CreateBlockBehaviours.get("create:clutch", ())))

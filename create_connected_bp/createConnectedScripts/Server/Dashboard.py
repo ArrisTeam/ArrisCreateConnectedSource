@@ -7,13 +7,16 @@ from ..CreateSDK.Log import diagnostic
 from ..CreateSDK.ServerInteractions import onBlock
 from ..CreateSDK.ServerKinetics import ServerWorld
 from ..CreateSDK.ServerPlacements import PlacementRules
+from ..CreateSDK.WorldEffects import playDyeUseSound, playInkSacUseSound
 from ..QuModLibs.Server import levelId, serverApi
 from ..Shared import Dashboard
 from ..Shared.DashboardEcs import lineFields, registerBlocks
 
 compFactory = serverApi.GetEngineCompFactory()
 
-WRENCH = "create:wrench"
+CARDINAL = "minecraft:cardinal_direction"
+_DEPLOYED_FACING = {2: "north", 3: "south", 4: "west", 5: "east"}
+_VERTICAL_DEPLOYED_FACING = "west"
 
 
 def _unicode(text):
@@ -27,20 +30,20 @@ def _stored(text):
     return text.encode("utf-8") if bytes is str else text
 
 
-def _fit(text):
-    return _stored(Dashboard.truncated(Dashboard.stripFormatting(_unicode(text)), textWidth))
+def _fit(text, chars=Dashboard.STORED_CHARS):
+    return _stored(Dashboard.stripFormatting(_unicode(text))[:chars])
 
 
 def _comp(entity):
     return entity.getComponent(Dashboard.COMPONENT) if entity else None
 
 
-def setLines(comp, lines, start=0):
+def setLines(comp, lines, start=0, chars=Dashboard.STORED_CHARS):
     for index, text in enumerate(lines):
         if start + index >= Dashboard.LINES:
             break
         field = lineFields()[start + index]
-        value = _fit(text)
+        value = _fit(text, chars)
         if getattr(comp, field) != value:
             setattr(comp, field, value)
 
@@ -48,7 +51,7 @@ def setLines(comp, lines, start=0):
 def _syncFromBlock(entity):
     states = compFactory.CreateBlockState(levelId).GetBlockStates(tuple(entity.blockPos), entity.dimensionId) or {}
     comp = _comp(entity)
-    facing = Dashboard.FACINGS.get(states.get("minecraft:cardinal_direction"), -1)
+    facing = Dashboard.FACINGS.get(states.get(CARDINAL), -1)
     if comp.facing != facing:
         comp.facing = facing
     opened = bool(states.get(Dashboard.OPEN_STATE, True))
@@ -76,12 +79,22 @@ def _clipboardLines(itemDict):
     return out
 
 
+def _paint(ctx, comp, field, value, playSound):
+    if getattr(comp, field) != value and any(getattr(comp, line) for line in lineFields()):
+        setattr(comp, field, value)
+        playSound(tuple(int(v) for v in ctx.blockPos), ctx.dimensionId)
+
+
 def _onUse(ctx):
-    if ctx.handItemName == WRENCH:
-        return None
-    comp = _comp(ServerWorld().getEntityByPos(tuple(int(v) for v in ctx.blockPos), ctx.dimensionId))
+    entity = ServerWorld().getEntityByPos(tuple(int(v) for v in ctx.blockPos), ctx.dimensionId)
+    comp = _comp(entity)
     if comp is None:
         return None
+    if ctx.handItemName == Dashboard.WRENCH:
+        if not ctx.deployer:
+            return None
+        toggleOpen(entity, None)
+        return True
     if ctx.isEmpty:
         setLines(comp, [u""] * Dashboard.LINES)
         return True
@@ -99,13 +112,10 @@ def _onUse(ctx):
         return True
     color = Dashboard.dyeOf(name)
     if color is not None:
-        if comp.color != color:
-            comp.color = color
+        _paint(ctx, comp, "color", color, playDyeUseSound)
         return True
     if name in (Dashboard.GLOW_INK_SAC, Dashboard.INK_SAC):
-        glowing = name == Dashboard.GLOW_INK_SAC
-        if comp.glowing != glowing:
-            comp.glowing = glowing
+        _paint(ctx, comp, "glowing", name == Dashboard.GLOW_INK_SAC, playInkSacUseSound)
         return True
     return None
 
@@ -116,6 +126,22 @@ class CreateConnectedDashboardPlacement(PlacementRules):
     def onPlace(self, args):
         if isPlayerSneaking(args):
             args["auxData"] = invertAuxFacing(self.BLOCK_ID, args["auxData"])
+
+
+def _onDeployerPlaced(placed):
+    facing = _DEPLOYED_FACING.get(placed.face, _VERTICAL_DEPLOYED_FACING)
+    compFactory.CreateBlockState(levelId).SetBlockStates(placed.pos, {CARDINAL: facing}, placed.dimensionId)
+    entity = ServerWorld().getEntityByPos(placed.pos, placed.dimensionId)
+    if _comp(entity) is not None:
+        _syncFromBlock(entity)
+
+
+def _describeMounted(pos, dimensionId):
+    comp = _comp(ServerWorld().getEntityByPos(tuple(pos), dimensionId))
+    lines = [_stored(Dashboard.screenLine(_unicode(getattr(comp, field)), textWidth)) for field in lineFields()] if comp else []
+    if not any(lines):
+        return None
+    return {"lines": lines, "color": str(comp.color), "glowing": bool(comp.glowing)}
 
 
 def _registerDisplayTarget(ext):
@@ -140,7 +166,7 @@ def _registerDisplayTarget(ext):
                 elif display.isLineReserved(ctx, line + index):
                     break
                 accepted.append(text)
-            setLines(comp, accepted, line)
+            setLines(comp, accepted, line, Dashboard.LINK_CHARS)
 
     for result in (display.registerTarget(Dashboard.DISPLAY_TARGET, CreateConnectedDashboardTarget()),
                    display.attachTarget(Dashboard.DASHBOARD, Dashboard.DISPLAY_TARGET)):
@@ -163,6 +189,14 @@ def _registerSystem():
 def registerDashboard(ctx):
     registerBlocks(ctx.ext)
     _registerSystem()
-    onBlock(Dashboard.DASHBOARD, cancelUI=True)(_onUse)
+    onBlock(Dashboard.DASHBOARD, cancelUI=True, sneakBypass=True, deployerUsable=True)(_onUse)
     if ctx.hasCapability("display_targets"):
         _registerDisplayTarget(ctx.ext)
+    if ctx.hasCapability("deployer_placed_block"):
+        result = ctx.ext.deployers.registerPlacedBlock(Dashboard.DASHBOARD, _onDeployerPlaced)
+        if not (result or {}).get("ok"):
+            diagnostic("dashboard deployer placement not registered: %s" % (result or {}).get("error"))
+    if ctx.hasCapability("contraption_mounted_visuals"):
+        result = ctx.ext.contraptions.registerMountedVisualData(Dashboard.DASHBOARD, _describeMounted)
+        if not (result or {}).get("ok"):
+            diagnostic("dashboard contraption text not registered: %s" % (result or {}).get("error"))

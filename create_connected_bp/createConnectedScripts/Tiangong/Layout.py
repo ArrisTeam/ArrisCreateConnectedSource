@@ -160,7 +160,8 @@ def _wheelFacing(name, neighbours, face, look, sneak):
         size = _COG_SIZES.get(row.get("name"))
         if not size or _AXES[side] == _AXES[facing] or not (large or size == 2):
             continue
-        if (row.get("states") or {}).get(_AXIS) != _AXES[side]:
+        axis = _cogAxis(row) if row.get("name") in CrankWheel.WHEELS else (row.get("states") or {}).get(_AXIS)
+        if axis != _AXES[side]:
             return None
     return facing
 

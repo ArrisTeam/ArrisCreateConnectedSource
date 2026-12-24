@@ -17,6 +17,7 @@ AXES = ("x", "y", "z")
 FORWARDING_BLOCKS = frozenset((PORT, BRIDGE))
 
 FACE_NAMES = ("down", "up", "north", "south", "west", "east")
+OPPOSITE = {"down": "up", "up": "down", "north": "south", "south": "north", "west": "east", "east": "west"}
 
 
 def isAttached(powered, targetIsContainer, targetName):
@@ -85,6 +86,17 @@ def axisOfFace(face):
     return _AXIS_OF_FACE[face]
 
 
+def placedPortStates(directions, horizontal, holdsItems):
+    toward = next((face for face in directions if holdsItems(face)), OPPOSITE[directions[0]])
+    if _AXIS_OF_FACE[toward] == "y":
+        return "ceiling" if toward == "up" else "floor", horizontal
+    return "wall", toward
+
+
+def placedAxis(directions, holdsItems):
+    return _AXIS_OF_FACE[next((face for face in directions if holdsItems(face)), directions[0])]
+
+
 def rotatedAxis(axis, clickedFace):
     around = _AXIS_OF_FACE[clickedFace]
     if around == axis:
@@ -106,6 +118,8 @@ _SLOT_CENTERS = {
     "down": (0.5, 1 - _EDGE, _EDGE),
 }
 SLOT_HIT_RADIUS = 0.25
+CLIPBOARD = "create:clipboard"
+NOT_FILTERS = frozenset(("create:wrench", "create:mechanical_arm"))
 
 
 def bridgeSlotCenter(side):

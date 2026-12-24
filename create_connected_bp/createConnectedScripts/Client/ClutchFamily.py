@@ -11,8 +11,6 @@ compFactory = clientApi.GetEngineCompFactory()
 SYSTEM_PRIORITY = 510
 SETTINGS_SECTION = "create_connected:fx"
 
-_CLUTCH_AUX = {"z": 0, "y": 4, "x": 8}
-
 
 class BrakePlacement(ClutchPlacement):
     BLOCK_ID = Brake.BRAKE
@@ -21,19 +19,20 @@ class BrakePlacement(ClutchPlacement):
 class OverstressClutchPlacement(ClutchPlacement):
     BLOCK_ID = OverstressClutch.OVERSTRESS_CLUTCH
 
-    def onLoad(self, pos, auxData):
-        ClutchPlacement.onLoad(self, pos, _CLUTCH_AUX[OverstressClutch.axisFromAux(auxData)])
+
+def _highlighted(line):
+    parts = line.split("_")
+    return {"value": "".join(parts), "color": "gray",
+            "segments": [{"text": part, "color": "white" if index % 2 else "gray"} for index, part in enumerate(parts) if part]}
 
 
-def _clutchGoggles(ctx):
-    if not ctx.get("wearingGoggles"):
-        return None
+def _uncoupledTooltip(ctx):
     entity = ctx.get("entity")
     rpmComp = entity.getComponent("RPMComponent") if entity else None
     if rpmComp is None or not rpmComp.clutchPowered:
         return None
-    rows = [{"label": OverstressClutch.UNCOUPLED_LABEL, "color": "gold"}]
-    rows += [{"label": line, "color": "gray"} for line in OverstressClutch.UNCOUPLED_EXPLANATION]
+    rows = [{"value": OverstressClutch.UNCOUPLED_LABEL, "color": "gold"}]
+    rows += [_highlighted(line) for line in OverstressClutch.UNCOUPLED_EXPLANATION]
     return {"rows": rows, "keepKineticPanels": True}
 
 
@@ -75,5 +74,5 @@ def registerClutchFamilyClient(ctx):
     registerBlocks(ctx.ext)
     registerValueBoxes(ctx.ext)
     if ctx.hasCapability("goggle_info_providers"):
-        ctx.ext.goggles.registerProvider(OverstressClutch.OVERSTRESS_CLUTCH, _clutchGoggles)
+        ctx.ext.goggles.registerProvider(OverstressClutch.OVERSTRESS_CLUTCH, _uncoupledTooltip)
     _registerBrakeSmoke(ctx.ext)

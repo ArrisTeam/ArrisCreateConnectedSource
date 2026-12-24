@@ -8,6 +8,7 @@ from .PulseGenerator import BLOCK
 class CreateConnectedSequencedPulseGeneratorComponent(Component):
     program = Field(default="", persistent=True)
     runtime = Field(default="", persistent=True)
+    owner = Field(default="", persistent=True)
 
 
 def registerBlocks(ext):

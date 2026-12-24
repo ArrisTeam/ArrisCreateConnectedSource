@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 
+from ..CreateSDK.ContraptionStorage import registerSnapshotRestore
 from ..CreateSDK.Ecs import System, registerSystem
 from ..CreateSDK.KineticPlacement import (DirectionalKineticPlacement, VANILLA_REPLACEABLE_BLOCKS, _getNearestLookingDirection,
                                           _getPreferredFacing, facingToAux, getBlockStatesFromAux, isPlayerSneaking)
@@ -10,6 +11,7 @@ from ..CreateSDK.ServerKinetics import ServerWorld
 from ..QuModLibs.Server import levelId, serverApi
 from ..Shared import KineticBridge
 from ..Shared.KineticBridgeEcs import registerBlocks, registerPaletteBlockPoses, registerValueBoxes
+from . import NetworkPresence
 from .EventListen import listenServerEvent
 
 compFactory = serverApi.GetEngineCompFactory()
@@ -18,9 +20,11 @@ BRIDGE_PRIORITY = 525
 DESTINATION_PRIORITY = 526
 AIR = {"name": "minecraft:air"}
 CREATIVE_BREAK_TICKS = 2
+RETURN_TICKS = 200
 
 _creativeBreaks = {}
 _tearing = set()
+_returning = {}
 
 
 def _blockAt(pos, dimensionId):
@@ -57,13 +61,12 @@ class CreateConnectedKineticBridgePlacement(DirectionalKineticPlacement):
     def onPlace(self, args):
         pos, dimensionId = (args["x"], args["y"], args["z"]), args["dimensionId"]
         preferred = _getPreferredFacing(pos, dimensionId, compFactory.CreateBlockInfo(levelId))
-        facing = KineticBridge.placementFacing(
-            KineticBridge.FACE_NAMES.index(preferred) if preferred else None,
-            int(_getNearestLookingDirection(args)), isPlayerSneaking(args))
+        facing = KineticBridge.placementFacing(KineticBridge.FACE_NAMES.index(preferred) if preferred else None,
+                                               int(_getNearestLookingDirection(args)), isPlayerSneaking(args))
         if not _replaceable(_blockAt(KineticBridge.destinationOf(pos, facing), dimensionId)):
             args["cancel"] = True
             playerId = args.get("entityId") or args.get("playerId")
-            if playerId:
+            if playerId in serverApi.GetPlayerList():
                 compFactory.CreateGame(levelId).SetOneTipMessage(playerId, KineticBridge.NOT_ENOUGH_SPACE)
             return
         args["auxData"] = facingToAux(self.BLOCK_ID, KineticBridge.FACE_NAMES[facing])
@@ -86,13 +89,35 @@ def _ensureDestination(pos, dimensionId):
     _setBlock(destinationPos, dimensionId, {"name": KineticBridge.DESTINATION, "aux": aux}, 0)
 
 
-def _applyStress(entity):
+def _applyStress(entity, force=False):
     comp = entity.getComponent(KineticBridge.COMPONENT)
     consumer = entity.getComponent("StressConsumerComponent")
     multiplier = KineticBridge.stressMultiplier(comp.setting)
-    if consumer is not None and consumer.baseStress != multiplier:
+    if consumer is not None and (force or consumer.baseStress != multiplier):
         consumer.baseStress = multiplier
         ServerWorld().notify("consumer:reactivate", entity.id)
+
+
+def _onRestored(entity, _comp, _snapshot):
+    _applyStress(entity, force=True)
+
+
+def _onDestinationRestored(entity, _comp, _snapshot):
+    facing, bridge = _bridgeOf(entity)
+    if bridge is None:
+        _setOutput(entity, 0.0, 0.0, force=True)
+    else:
+        _setOutput(entity, KineticBridge.generatedSpeed(_speedOf(bridge), facing), _multiplierOf(bridge), force=True)
+
+
+class _MountedDestination(object):
+
+    def canBeDisabledVia(self, _ctx):
+        return None
+
+    def stopMoving(self, ctx):
+        if ctx.stopReason == "disassemble":
+            ctx._snap.update(name=AIR["name"], aux=0)
 
 
 def setSetting(blockPos, dimensionId, value):
@@ -119,29 +144,64 @@ def wrenchDestination(entity, playerId):
     return bool(_handleWrenchRemove(playerId, sourcePos, dimensionId))
 
 
-def _driveDestination(entity):
-    comp = entity.getComponent(KineticBridge.DESTINATION_COMPONENT)
-    facing = comp.facing
+def _speedOf(entity):
+    network = entity.getComponent("NetworkComponent")
+    return network.getSpeed() if network is not None else 0.0
+
+
+def _watchReturning():
+    for entityId, entry in list(_returning.items()):
+        entry[1] -= 1
+        entry[2] = entry[2] or _speedOf(entry[0]) != 0
+        if entry[2] and entry[1] <= 0:
+            del _returning[entityId]
+
+
+def _awaitsNetwork(bridge):
+    entry = _returning.get(bridge.id)
+    if entry is None or (entry[2] and not bridge.getComponent("NetworkComponent").overStressed):
+        return False
+    return NetworkPresence.isAwaited(bridge)
+
+
+def _bridgeOf(destination):
+    facing = destination.getComponent(KineticBridge.DESTINATION_COMPONENT).facing
     if facing < 0:
-        return
-    pos, dimensionId = tuple(entity.blockPos), entity.dimensionId
-    bridge = ServerWorld().getEntityByPos(KineticBridge.sourceOf(pos, facing), dimensionId)
-    bridgeComp = bridge.getComponent(KineticBridge.COMPONENT) if bridge else None
-    if bridgeComp is None or bridgeComp.facing != facing:
-        if _orphaned(pos, dimensionId, facing):
-            _setBlock(pos, dimensionId, AIR, 0)
-        return
-    network = bridge.getComponent("NetworkComponent")
-    speed = network.getSpeed() if network else 0.0
-    capacity = KineticBridge.stressMultiplier(bridgeComp.setting)
-    producer = entity.getComponent("StressProducerComponent")
-    generated = KineticBridge.generatedSpeed(speed, facing)
-    if producer.generatedSpeed == generated and producer.baseStress == capacity:
+        return facing, None
+    bridge = ServerWorld().getEntityByPos(KineticBridge.sourceOf(tuple(destination.blockPos), facing), destination.dimensionId)
+    comp = bridge.getComponent(KineticBridge.COMPONENT) if bridge else None
+    return facing, bridge if comp is not None and comp.facing == facing else None
+
+
+def _multiplierOf(bridge):
+    return KineticBridge.stressMultiplier(bridge.getComponent(KineticBridge.COMPONENT).setting)
+
+
+def _setOutput(destination, generated, capacity, force=False):
+    producer = destination.getComponent("StressProducerComponent")
+    if not force and producer.generatedSpeed == generated and producer.baseStress == capacity:
         return
     producer.generatedSpeed = generated
     producer.baseStress = capacity
     producer.reActivateSource = True
-    ServerWorld().notify("generating:reactivate", entity.id)
+    ServerWorld().notify("generating:reactivate", destination.id)
+
+
+def _driveDestination(entity):
+    facing, bridge = _bridgeOf(entity)
+    if facing < 0:
+        return
+    if bridge is None:
+        pos, dimensionId = tuple(entity.blockPos), entity.dimensionId
+        if _orphaned(pos, dimensionId, facing):
+            _setBlock(pos, dimensionId, AIR, 0)
+        return
+    speed, current = _speedOf(bridge), entity.getComponent("StressProducerComponent").generatedSpeed
+    if not speed and current and _awaitsNetwork(bridge):
+        generated = current
+    else:
+        generated = KineticBridge.generatedSpeed(speed, facing)
+    _setOutput(entity, generated, _multiplierOf(bridge))
 
 
 def _orphaned(pos, dimensionId, facing):
@@ -161,8 +221,21 @@ def _registerSystems():
             pos, dimensionId = tuple(entity.blockPos), entity.dimensionId
             facing = blockFacing(pos, dimensionId)
             entity.getComponent(KineticBridge.COMPONENT).facing = -1 if facing is None else facing
+            _returning[entity.id] = [entity, RETURN_TICKS, False]
             _applyStress(entity)
             ServerWorld().scheduleTick(pos, dimensionId, 1, _ensureDestination)
+
+        def onEntityRemoved(self, entity):
+            _returning.pop(entity.id, None)
+            super(CreateConnectedKineticBridgeSystem, self).onEntityRemoved(entity)
+
+        def onEntitySilentRemoved(self, entity):
+            _returning.pop(entity.id, None)
+            super(CreateConnectedKineticBridgeSystem, self).onEntitySilentRemoved(entity)
+
+        def update(self, dt=0):
+            if _returning:
+                _watchReturning()
 
     @registerSystem("ServerWorld", priority=DESTINATION_PRIORITY)
     class CreateConnectedKineticBridgeDestinationSystem(System):
@@ -227,9 +300,14 @@ def registerKineticBridge(ctx):
     registerBlocks(ext)
     registerValueBoxes(ext)
     registerPaletteBlockPoses(ctx)
+    registerSnapshotRestore(KineticBridge.COMPONENT, _onRestored)
+    registerSnapshotRestore(KineticBridge.DESTINATION_COMPONENT, _onDestinationRestored)
     _registerSystems()
     if ctx.hasCapability("brittle_blocks"):
         ext.registerBrittleBlock(KineticBridge.BRIDGE)
+    if ctx.hasCapability("contraption_actors"):
+        if not ext.contraptions.registerActor(KineticBridge.DESTINATION, _MountedDestination()).get("ok"):
+            diagnostic("kinetic bridge destination not registered as a contraption actor")
     if ctx.hasCapability("schematic_block_rules"):
         if not ext.schematic.registerTechnicalBlocks([KineticBridge.DESTINATION]):
             diagnostic("kinetic bridge destination not registered as a technical block")

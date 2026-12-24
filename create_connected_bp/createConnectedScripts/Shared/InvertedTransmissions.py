@@ -13,13 +13,6 @@ def chargedFor(strength):
     return not (strength or 0) > 0
 
 
-def chargeChange(oldStrength, newStrength):
-    wasCharged, charged = chargedFor(oldStrength), chargedFor(newStrength)
-    if wasCharged == charged:
-        return None
-    return charged, wasCharged
-
-
 def registerBlocks(ext):
     from ..CreateSDK.Config import CreateBlockBehaviours, CreateBlockInitComponent
 

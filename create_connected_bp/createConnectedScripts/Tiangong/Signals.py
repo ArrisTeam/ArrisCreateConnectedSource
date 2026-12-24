@@ -10,6 +10,7 @@ RUNTIME = PulseGenerator.COMPONENT + ":runtime"
 ANALOG = "AnalogLeverComponent:state"
 DELAY = "AnalogLeverComponent:lastChange"
 _INPUT = "_input"
+_RECONFIGURED = "_reconfigured"
 
 _AIR = "minecraft:air"
 _HONEYCOMB = "minecraft:honeycomb"
@@ -36,6 +37,7 @@ def frequency(fields):
 
 
 def switch(name, bits, fields, hit, held, reverse):
+    from ..CreateSDK.DualSlots import hit as dualHit
     from ..CreateSDK.ItemData import encode as encodeNative, serializeItemDict
     from ..CreateSDK.LinkedTransmitterServer import _frequencyItem, isAxe
 
@@ -44,22 +46,20 @@ def switch(name, bits, fields, hit, held, reverse):
         return None, None
     analog = name == LinkedTransmitters.ANALOG_LEVER
     itemName, locked = _itemName(held), bool(bits.get(LinkedTransmitters.LOCKED_STATE))
-    heldFirst = reverse and itemName != _AIR
-    if itemName == _LINKED_CONTROLLER or (heldFirst and not analog):
+    if itemName == _LINKED_CONTROLLER:
         return None, None
-    if not reverse and not locked and itemName != _WRENCH:
-        first = LinkedTransmitters.hitSlot(face, facing, hit)
-        if first is not None:
-            chosen = _frequencyItem(encodeNative(held)) if itemName != _AIR else None
-            fields[FIRST if first else LAST] = serializeItemDict(chosen) if chosen else ""
-            return {}, None
+    target = LinkedTransmitters.clickTarget(name, face, facing, hit, dualHit or None)
+    if target in LinkedTransmitters.SLOTS and not reverse and not locked and itemName != _WRENCH:
+        chosen = _frequencyItem(encodeNative(held)) if itemName != _AIR else None
+        fields[FIRST if target == LinkedTransmitters.FIRST else LAST] = serializeItemDict(chosen) if chosen else ""
+        return {}, None
     if itemName == _HONEYCOMB and not locked:
         return {LinkedTransmitters.LOCKED_STATE: True}, "wax_on"
     if locked and isAxe(itemName, (held or {}).get("newAuxValue", 0)):
         return {LinkedTransmitters.LOCKED_STATE: False}, "wax_off"
-    if LinkedTransmitters.hitsBase(face, facing, hit):
+    if target == LinkedTransmitters.BASE:
         return _moveAnalog(name, bits, fields, reverse) if analog else _press(name, bits, fields, reverse), None
-    return {} if locked and not heldFirst else None, None
+    return {} if locked else None, None
 
 
 def _moveAnalog(name, bits, fields, reverse):
@@ -89,22 +89,7 @@ def release(bits, fields):
 
 
 def convert(name, states, playerFacing):
-    if name == LinkedTransmitters.MAIN_ANALOG_LEVER:
-        face, facing = states.get(LinkedTransmitters.FACE_STATE), states.get(LinkedTransmitters.FACING_STATE)
-        bits = {LinkedTransmitters.POWER_STATE: 0}
-    elif name == LinkedTransmitters.VANILLA_LEVER:
-        face, facing, powered = LinkedTransmitters.fromVanillaLever(states, playerFacing)
-        bits = {LinkedTransmitters.POWERED_STATE: powered}
-    elif name in LinkedTransmitters.BUTTON_FOR_VANILLA:
-        face, facing, _powered = LinkedTransmitters.fromVanillaButton(states, playerFacing)
-        bits = {LinkedTransmitters.POWERED_STATE: False}
-    else:
-        return None
-    if face not in LinkedTransmitters.FACES or facing not in LinkedTransmitters.HORIZONTAL:
-        return None
-    bits.update({LinkedTransmitters.FACE_STATE: face, LinkedTransmitters.FACING_STATE: facing,
-                 LinkedTransmitters.LOCKED_STATE: False})
-    return LinkedTransmitters.linkedFor(name), bits
+    return LinkedTransmitters.converted(name, states, playerFacing)
 
 
 def revert(name, states):
@@ -130,9 +115,12 @@ def pulse(bits, fields, back, side):
     from ..Server.PulseGenerator import _external
 
     machine, side = _machineOf(fields), bool(side)
+    reconfigured = fields.pop(_RECONFIGURED, False)
     if _INPUT in fields:
+        machine.reconfigured = bool(reconfigured)
         PulseGenerator.align(machine, fields[_INPUT], bool(bits.get(PulseGenerator.RESET_STATE)))
-        if PulseGenerator.resting(machine) and (machine.lastBack, machine.lastSide) == (back, side):
+        if (not machine.reconfigured and PulseGenerator.resting(machine)
+                and (machine.lastBack, machine.lastSide) == (back, side)):
             return {}
     else:
         PulseGenerator.align(machine, back, side)
@@ -157,6 +145,7 @@ def setProgram(fields, rows):
     machine.setProgram(PulseGenerator.normalize(rows))
     fields[PROGRAM] = PulseGenerator.serializeProgram(machine.program)
     fields[RUNTIME] = PulseGenerator.packRuntime(machine)
+    fields[_RECONFIGURED] = machine.reconfigured
     return True
 
 
@@ -171,6 +160,7 @@ def dashboard(bits, fields, item, wrench, sneaking=False):
     if wrench:
         return {Dashboard.OPEN_STATE: not bits.get(Dashboard.OPEN_STATE, True)}
     prefix, lines = Dashboard.COMPONENT + ":", []
+    written = any(fields.get(prefix + "line%d" % index) for index in range(Dashboard.LINES))
     if name == _AIR:
         lines = [u""] * Dashboard.LINES
     elif name == Dashboard.CLIPBOARD:
@@ -181,9 +171,11 @@ def dashboard(bits, fields, item, wrench, sneaking=False):
             return None
         lines = [custom]
     elif Dashboard.dyeOf(name) is not None:
-        fields[prefix + "color"] = str(Dashboard.dyeOf(name))
+        if written:
+            fields[prefix + "color"] = str(Dashboard.dyeOf(name))
     elif name in (Dashboard.GLOW_INK_SAC, Dashboard.INK_SAC):
-        fields[prefix + "glowing"] = name == Dashboard.GLOW_INK_SAC
+        if written:
+            fields[prefix + "glowing"] = name == Dashboard.GLOW_INK_SAC
     else:
         return None
     for index, text in enumerate(lines[:Dashboard.LINES]):

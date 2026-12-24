@@ -1,11 +1,11 @@
 # -*- coding: utf-8 -*-
 
 from ..ArrisKit.Server.LayerPlacement import placeLayerSoon
-from ..CreateSDK.ContraptionStorage import registerMultiBlockContainer, registerSnapshotRestore
+from ..CreateSDK.ContraptionStorage import registerMountedFluidBlock, registerMultiBlockContainer, registerSnapshotRestore
 from ..CreateSDK.DirectedPlacement import _playWrenchRotateSound
 from ..CreateSDK.Ecs import Behaviour, System, registerSystem
 from ..CreateSDK.FluidContainers import FluidContainerRegistry
-from ..CreateSDK.FluidTankUse import _playExchangeSound, _replaceOrGiveItem, checkCooldown, emptied, filled, handItem, isCreative
+from ..CreateSDK.FluidTankUse import _playExchangeSound, _replaceOrGiveItem, emptied, filled, handItem, isCreative
 from ..CreateSDK.FluidTanks import FluidHandlerBehaviour
 from ..CreateSDK.KineticPlacement import isPlayerSneaking
 from ..CreateSDK.Log import diagnostic
@@ -13,21 +13,31 @@ from ..CreateSDK.RemovalGuards import isGuardedRemoval, isSourceSnapshotLocked
 from ..CreateSDK.ServerInteractions import onBlock
 from ..CreateSDK.ServerKinetics import ServerWorld
 from ..CreateSDK.ServerPlacements import PlacementRules, getAuxFromBlockStates
-from ..CreateSDK.ServerBoilers import applyBoilerAttachments, countBoilerAttachmentsAt, fillBoiler, tickBoiler
+from ..CreateSDK.ServerBoilers import (applyBoilerAttachments, boilerTickStates, countBoilerAttachmentsAt, fillBoiler,
+                                       tickBoiler)
 from ..CreateSDK.ServerRedstone import getBlockStates, horizontalPlacementFacing
+from ..CreateSDK.Unobstructed import isUnobstructed
 from ..QuModLibs.Server import levelId, serverApi
 from ..Shared import Connectivity, FluidVessel
 from ..Shared.FluidVesselEcs import registerBlocks
 from .EventListen import listenServerEvent
+from .PressClaim import claimPress
+from .StructureCells import claimant, entityAt, isIntact
 
 compFactory = serverApi.GetEngineCompFactory()
 
 SYSTEM_PRIORITY = 536
 BOILER_DISPLAY_SOURCE = "create:boiler"
+BUCKET = 1000
+BUCKET_UNIT = "桶"
+BOILER_TANK_BUCKETS = 10
+LANDING_TICKS = 20
 _unchecked = set()
 _pending = set()
 _reevaluate = set()
 _boilers = set()
+_landing = {}
+_mountedAxis = [False]
 
 
 def _entity(pos, dimensionId):
@@ -38,11 +48,6 @@ def _vessel(entity, blockName=None):
     if entity is None or (blockName and getattr(entity, "blockName", "") != blockName):
         return None
     return entity.getComponent(FluidVessel.COMPONENT)
-
-
-def _available(pos, dimensionId):
-    return (compFactory.CreateChunkSource(levelId).CheckChunkState(dimensionId, tuple(pos))
-            and not ServerWorld().isParkedBlock(tuple(pos), dimensionId))
 
 
 class _World(object):
@@ -57,7 +62,7 @@ class _World(object):
         pos = tuple(pos)
         if self.removed is not None and pos == self.removed[0]:
             return self.removed[1]
-        return _vessel(_entity(pos, self.dimensionId), self.blockName)
+        return _vessel(entityAt(pos, self.dimensionId, (self.blockName,)), self.blockName)
 
     def part(self, pos):
         comp = self.comp(pos)
@@ -88,34 +93,29 @@ class _World(object):
         comp = self.comp(pos)
         if comp is None:
             return
-        if key is None or amount <= 0:
-            comp.clearContainedFluid()
-            return
-        comp.fluidName, comp.fluidAux, comp.fluidNbt = key
-        comp.fluidAmount = amount
+        comp.fluidName, comp.fluidAux, comp.fluidNbt = key if key is not None and amount > 0 else ("", 0, None)
+        comp.fluidAmount = max(0, amount)
 
     def creative(self, pos):
         return self.blockName == FluidVessel.CREATIVE_VESSEL
 
+    def inherit(self, pos, controllerPos):
+        source = self.comp(controllerPos) if controllerPos is not None else None
+        self.comp(pos).window = source is not None and bool(source.window)
+
+    def queue(self, cells):
+        for cell in cells:
+            self.comp(cell).width = 0
+            _pending.add((self.dimensionId, cell))
+
 
 def _structure(world):
-    return Connectivity.Structure(world, FluidVessel.MAX_WIDTH, FluidVessel.maxLength, FluidVessel.PER_BLOCK)
-
-
-def _sameStructure(world, pos, other):
-    a, b = world.part(pos), world.part(other)
-    if a is None or b is None:
-        return False
-    return (a.controller or tuple(pos)) == (b.controller or tuple(other))
+    return Connectivity.Structure(world, FluidVessel.MAX_WIDTH, FluidVessel.maxLength, FluidVessel.PER_BLOCK, world.inherit)
 
 
 def _refreshStates(world, cells):
     stateComp = compFactory.CreateBlockState(levelId)
-    around = set()
     for cell in cells:
-        around.add(tuple(cell))
-        around.update(FluidVessel.offset(cell, name) for name in FluidVessel.DIRECTIONS)
-    for cell in around:
         part = world.part(cell)
         controller = world.comp(part.controller or cell) if part else None
         if controller is None:
@@ -125,7 +125,8 @@ def _refreshStates(world, cells):
             continue
         wanted = dict(states)
         for name in FluidVessel.DIRECTIONS:
-            wanted[FluidVessel.CONNECT_STATES[name]] = _sameStructure(world, cell, FluidVessel.offset(cell, name))
+            wanted[FluidVessel.CONNECT_STATES[name]] = Connectivity.contains(
+                part.controller or cell, part.axis, part.width, part.height, FluidVessel.offset(cell, name))
         wanted[FluidVessel.WIDTH_STATE] = min(FluidVessel.MAX_WIDTH, part.width)
         wanted[FluidVessel.WINDOW_STATE] = bool(controller.window)
         if wanted != states:
@@ -141,38 +142,44 @@ def _refill(world):
             comp.fluidAmount = comp.getCapacity()
 
 
+def _forgetMeters(world):
+    meters = boilerTickStates()
+    for cell in world.touched if meters else ():
+        entity = _entity(cell, world.dimensionId)
+        if entity is not None:
+            meters.pop(entity.id, None)
+
+
 def _form(pos, dimensionId):
     pos = tuple(pos)
-    entity = _entity(pos, dimensionId)
+    entity = entityAt(pos, dimensionId, FluidVessel.BLOCKS)
     comp = _vessel(entity)
-    if comp is None or comp.axis not in FluidVessel.AXES or isSourceSnapshotLocked(pos, dimensionId):
+    if comp is None or comp.width >= 1 or comp.axis not in FluidVessel.AXES or isSourceSnapshotLocked(pos, dimensionId):
         return
     world = _World(dimensionId, entity.blockName)
-    _structure(world).formMulti(pos)
+    world.queue(_structure(world).update(pos))
     if comp.width < 1:
         world.setPart(pos, Connectivity.Part(None, 1, 1, comp.axis))
     world.changed(pos)
+    _forgetMeters(world)
     _refill(world)
     _refreshStates(world, world.touched)
-    _reevaluate.add((dimensionId, pos))
+    _reevaluate.update((dimensionId, cell) for cell in world.touched)
 
 
-def _validate(entity, comp, axis):
-    if comp.width < 1 or comp.axis != axis:
-        return False
-    if comp.isSelfController():
-        return True
-    controllerPos = (comp.ctrlX, comp.ctrlY, comp.ctrlZ)
-    if not _available(controllerPos, entity.dimensionId):
-        return True
-    block = compFactory.CreateBlockInfo(levelId).GetBlockNew(controllerPos, entity.dimensionId) or {}
-    if block.get("name") != entity.blockName:
-        return False
-    controller = _vessel(_entity(controllerPos, entity.dimensionId), entity.blockName)
-    if controller is None:
-        return True
-    return controller.isSelfController() and (controller.width, controller.height, controller.axis) == (
-        comp.width, comp.height, comp.axis)
+def _split(pos, dimensionId, blockName, comp=None):
+    world = _World(dimensionId, blockName, None if comp is None else (pos, comp))
+    loose = _structure(world).split(pos, removed=comp is not None)
+    if comp is not None:
+        world.removed = (pos, None)
+    world.queue(loose)
+    _forgetMeters(world)
+    _refreshStates(world, world.touched)
+
+
+def _recordAt(pos, dimensionId, blockName):
+    comp = _vessel(_entity(pos, dimensionId), blockName)
+    return ((comp.ctrlX, comp.ctrlY, comp.ctrlZ), comp.axis, comp.width, comp.height) if comp is not None else None
 
 
 def _check(pos, dimensionId):
@@ -180,13 +187,23 @@ def _check(pos, dimensionId):
     comp = _vessel(entity)
     if comp is None or isSourceSnapshotLocked(pos, dimensionId):
         return
-    axis = (getBlockStates(pos, dimensionId) or {}).get(FluidVessel.AXIS_STATE)
-    if _validate(entity, comp, axis):
-        _reevaluate.add((dimensionId, pos))
-        return
+    states, blockName = getBlockStates(pos, dimensionId) or {}, entity.blockName
+    axis = states.get(FluidVessel.AXIS_STATE)
+    recordAt = lambda cell: _recordAt(cell, dimensionId, blockName)
+    if comp.width < 1:
+        cell = claimant(pos, recordAt)
+        if cell is not None:
+            _split(cell, dimensionId, blockName)
+    elif comp.axis == axis:
+        if isIntact(pos, dimensionId, blockName, recordAt(pos), recordAt):
+            _reevaluate.add((dimensionId, pos))
+            return
+        if comp.isSelfController():
+            _split(pos, dimensionId, blockName)
     comp.axis = axis if axis in FluidVessel.AXES else FluidVessel.AXES[0]
     comp.ctrlX, comp.ctrlY, comp.ctrlZ = pos
     comp.width, comp.height = 0, 1
+    comp.window = bool(states.get(FluidVessel.WINDOW_STATE, True))
     _pending.add((dimensionId, pos))
 
 
@@ -276,6 +293,7 @@ def evaluateBoiler(pos, dimensionId, seen=None):
         _boilers.add(key)
     else:
         _boilers.discard(key)
+        boilerTickStates().pop(controller._entity.id, None)
     if boiler and not wasBoiler and controller.window:
         controller.window = False
         world = _World(dimensionId, controller._entity.blockName)
@@ -312,12 +330,7 @@ def _onCellRemoved(entity):
     comp = _vessel(entity)
     if comp is None or comp.width < 1 or isGuardedRemoval(pos, dimensionId) or isSourceSnapshotLocked(pos, dimensionId):
         return
-    world = _World(dimensionId, entity.blockName, (pos, comp))
-    loose = _structure(world).split(pos, removed=True)
-    world.removed = (pos, None)
-    for cell in loose:
-        _pending.add((dimensionId, cell))
-    _refreshStates(world, world.touched)
+    _split(pos, dimensionId, entity.blockName, comp)
 
 
 def _registerSystem():
@@ -332,9 +345,17 @@ def _registerSystem():
 
         def onEntityRemoved(self, entity):
             _onCellRemoved(entity)
+            boilerTickStates().pop(entity.id, None)
             super(CreateConnectedFluidVesselSystem, self).onEntityRemoved(entity)
 
+        def onEntitySilentRemoved(self, entity):
+            if _vessel(entity) is not None:
+                boilerTickStates().pop(entity.id, None)
+            super(CreateConnectedFluidVesselSystem, self).onEntitySilentRemoved(entity)
+
         def update(self, dt=0):
+            if _landing:
+                _expireLandings()
             if _unchecked:
                 for dimensionId, pos in sorted(_unchecked):
                     _unchecked.discard((dimensionId, pos))
@@ -358,6 +379,11 @@ def _placementStates(axis):
     return states
 
 
+def _horizontalAxis(pos, dimensionId, blockName):
+    state = FluidVessel.HORIZONTAL_AXIS_STATES.get(blockName)
+    return (getBlockStates(pos, dimensionId) or {}).get(state) if state else None
+
+
 def _onPlace(args, blockName):
     face = args.get("face", -1)
     clickedFace = FluidVessel.FACES[face] if face in range(len(FluidVessel.FACES)) else None
@@ -368,8 +394,7 @@ def _onPlace(args, blockName):
         delta = FluidVessel.OFFSETS[clickedFace]
         clicked = (placed[0] - delta[0], placed[1] - delta[1], placed[2] - delta[2])
         clickedName = (compFactory.CreateBlockInfo(levelId).GetBlockNew(clicked, dimensionId) or {}).get("name")
-        if clickedName in FluidVessel.BLOCKS:
-            clickedAxis = (getBlockStates(clicked, dimensionId) or {}).get(FluidVessel.AXIS_STATE)
+        clickedAxis = _horizontalAxis(clicked, dimensionId, clickedName)
     sneaking = isPlayerSneaking(args)
     axis = FluidVessel.placementAxis(clickedAxis, sneaking, horizontalPlacementFacing(args))
     aux = getAuxFromBlockStates(blockName, _placementStates(axis))
@@ -390,7 +415,20 @@ def _tryMultiPlace(args, blockName, aux, clicked, clickedFace, placed):
         return
     layer = FluidVessel.layerPlacement(part.axis, part.controller or clicked, part.width, part.height, clickedFace, placed)
     if layer:
-        placeLayerSoon(playerId, dimensionId, blockName, aux, layer, placed, args.get("face", -1), FluidVessel.BLOCKS)
+        placeLayerSoon(playerId, dimensionId, blockName, aux, layer, placed, args.get("face", -1), FluidVessel.BLOCKS,
+                       unobstructed=isUnobstructed or None)
+
+
+def _onDeployed(ctx):
+    facing = FluidVessel.FACES[ctx.face ^ 1]
+    pos = tuple(ctx.pos)
+    behind = FluidVessel.offset(pos, facing)
+    name = (compFactory.CreateBlockInfo(levelId).GetBlockNew(behind, ctx.dimensionId) or {}).get("name")
+    axis = FluidVessel.placementAxis(_horizontalAxis(behind, ctx.dimensionId, name), False, facing)
+    states = dict(getBlockStates(pos, ctx.dimensionId) or {})
+    if states and states.get(FluidVessel.AXIS_STATE) != axis:
+        states[FluidVessel.AXIS_STATE] = axis
+        compFactory.CreateBlockState(levelId).SetBlockStates(pos, states, ctx.dimensionId)
 
 
 class CreateConnectedFluidVesselPlacement(PlacementRules):
@@ -466,7 +504,7 @@ def _onUse(ctx, creativeBlock):
         return None
     if not creativeBlock and not isCreative(ctx.playerId):
         return None
-    if isSourceSnapshotLocked(ctx.blockPos, ctx.dimensionId) or not checkCooldown(ctx.playerId, ctx.blockPos):
+    if isSourceSnapshotLocked(ctx.blockPos, ctx.dimensionId) or not claimPress(ctx, "fluid_vessel"):
         return True
     entity = _entity(ctx.blockPos, ctx.dimensionId)
     controller = _controllerOf(entity) if entity is not None else None
@@ -494,19 +532,89 @@ def _useCreativeVessel(ctx):
     return _onUse(ctx, True)
 
 
-def _onRestored(entity, _comp, _snapshot):
-    _unchecked.add((entity.dimensionId, tuple(entity.blockPos)))
+def captureMounted(pos, dimensionId):
+    comp = _vessel(_entity(pos, dimensionId))
+    if comp is None or not comp.isSelfController() or comp.fluidNbt:
+        return None
+    snapshot = {"fluidName": comp.fluidName or "", "fluidAmount": int(comp.fluidAmount), "fluidAux": int(comp.fluidAux),
+                "capacity": int(comp.getCapacity()), "window": False}
+    if _mountedAxis[0] and comp.axis in FluidVessel.AXES:
+        snapshot.update(window=bool(comp.window), axis=comp.axis, width=max(1, int(comp.width)), height=max(1, int(comp.height)))
+    return snapshot
+
+
+def _pour(comp, snapshot):
+    amount = int(snapshot.get("fluidAmount", 0) or 0)
+    name = str(snapshot.get("fluidName") or "") if amount > 0 else ""
+    comp.fluidName, comp.fluidAmount = name, amount if name else 0
+    comp.fluidAux, comp.fluidNbt = int(snapshot.get("fluidAux", 0) or 0) if name else 0, None
+
+
+def restoreMounted(pos, dimensionId, snapshot):
+    pos = tuple(int(value) for value in pos)
+    comp = _vessel(_entity(pos, dimensionId))
+    if comp is None:
+        _landing[(dimensionId, pos)] = [dict(snapshot), LANDING_TICKS]
+    else:
+        _pour(comp, snapshot)
+    return True
+
+
+def _expireLandings():
+    for key, entry in list(_landing.items()):
+        entry[1] -= 1
+        if entry[1] > 0:
+            continue
+        del _landing[key]
+        dimensionId, pos = key
+        entity = _entity(pos, dimensionId)
+        comp = _vessel(entity)
+        if comp is None:
+            diagnostic("fluid vessel at %r did not come back from the contraption, lost %r" % (key, entry[0]))
+            continue
+        _split(pos, dimensionId, entity.blockName)
+        _pour(comp, entry[0])
+        comp.width = 0
+        _pending.add(key)
+
+
+def _onRestored(entity, comp, _snapshot):
+    key = (entity.dimensionId, tuple(entity.blockPos))
+    landed = _landing.pop(key, None)
+    if landed is not None:
+        _pour(comp, landed[0])
+    _unchecked.add(key)
+
+
+def _thresholdTarget(blockPos, dimensionId):
+    entity = _entity(blockPos, dimensionId)
+    controller = _controllerOf(entity) if entity is not None else None
+    if controller is None:
+        return None
+    if controller.isBoiler():
+        return 0, 0, BOILER_TANK_BUCKETS
+    return int(controller.fluidAmount) // BUCKET, 0, int(controller.getCapacity()) // BUCKET
+
+
+def _register(what, result):
+    if not (result or {}).get("ok"):
+        diagnostic("fluid vessel %s not registered: %s" % (what, (result or {}).get("error")))
 
 
 def registerFluidVessel(ctx):
     registerBlocks(ctx.ext, onAttachmentsChanged=_onAttachmentsChanged)
     registerMultiBlockContainer(FluidVessel.BLOCKS, FluidVessel.COMPONENT, "width")
     registerSnapshotRestore(FluidVessel.COMPONENT, _onRestored)
+    _mountedAxis[0] = ctx.hasCapability("mounted_fluid_axis")
+    registerMountedFluidBlock(FluidVessel.VESSEL, captureMounted, restoreMounted)
     _registerSystem()
     listenServerEvent("BlockNeighborChangedServerEvent", _onNeighborChanged)
     if ctx.hasCapability("display_sources"):
-        result = ctx.ext.display.attachSource(FluidVessel.VESSEL, BOILER_DISPLAY_SOURCE)
-        if not (result or {}).get("ok"):
-            diagnostic("fluid vessel boiler display source not attached: %s" % (result or {}).get("error"))
+        _register("boiler display source", ctx.ext.display.attachSource(FluidVessel.VESSEL, BOILER_DISPLAY_SOURCE))
+    for blockName in FluidVessel.BLOCKS:
+        if ctx.hasCapability("threshold_targets"):
+            _register("threshold target", ctx.ext.redstone.registerThresholdTarget(blockName, _thresholdTarget, unit=BUCKET_UNIT))
+        if ctx.hasCapability("deployer_placed_block"):
+            _register("deployer placement", ctx.ext.deployers.registerPlacedBlock(blockName, _onDeployed))
     onBlock(FluidVessel.VESSEL, sneakBypass=True)(_useVessel)
     onBlock(FluidVessel.CREATIVE_VESSEL, sneakBypass=True)(_useCreativeVessel)

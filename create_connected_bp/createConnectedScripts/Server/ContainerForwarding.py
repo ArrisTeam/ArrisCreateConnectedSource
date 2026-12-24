@@ -1,7 +1,8 @@
 # -*- coding: utf-8 -*-
 
 from ..CreateSDK.Funnels import FunnelContainerRegistry
-from ..CreateSDK.Inventory import afterNativeWrite, extractFromSlot, getAllSlots, getContainerSize, insertItem
+from ..CreateSDK.Inventory import (afterNativeWrite, extractFromSlot, getAllSlots, getContainerSize, insertItem,
+                                   simulateInsertAll)
 from ..CreateSDK.ServerKinetics import ServerWorld
 from ..QuModLibs.Server import levelId, serverApi
 from ..Shared.InventoryPorts import LazySlots, isStocked, planExtraction
@@ -39,6 +40,16 @@ def insert(pos, dimensionId, target, itemDict, simulate):
     targetPos, face = target
     remaining = insertItem(targetPos, dimensionId, itemDict, fromDirection=face, simulate=simulate)
     return max(0, itemDict.get("count", 0) - remaining)
+
+
+@_guarded(None)
+def _simulateInsertAll(pos, dimensionId, target, items):
+    return simulateInsertAll(target[0], dimensionId, items, fromDirection=target[1])
+
+
+def leftover(pos, dimensionId, target, items):
+    left = _simulateInsertAll(pos, dimensionId, target, items)
+    return items if left is None else left
 
 
 @_guarded(dict)
@@ -158,9 +169,13 @@ def takeFromSlot(pos, dimensionId, target, slot, amount, simulate):
     return extractFromSlot(target[0], dimensionId, slot, amount, simulate=simulate)
 
 
+def isRegistered(target, dimensionId):
+    return FunnelContainerRegistry.get(_blockNameAt(target[0], dimensionId)) is not None
+
+
 @_guarded(None)
-def endpoints(pos, dimensionId, target):
+def endpoints(pos, dimensionId, target, moving=None):
     funnelSystem = ServerWorld().getSystem("FunnelSystem")
     if funnelSystem is None:
         return None
-    return funnelSystem.describeContainerTransactionEndpoints(target[0], dimensionId)
+    return funnelSystem.describeContainerTransactionEndpoints(target[0], dimensionId, moving)

@@ -1,5 +1,8 @@
 # -*- coding: utf-8 -*-
 
+import time
+
+from ..CreateSDK.ClientCopycats import current as currentPress
 from ..CreateSDK.ClientFluidUse import _isSneaking, registerItemUseOnInterceptor
 from ..CreateSDK.ClientWorldAccess import ClientWorld
 from ..CreateSDK.SplitShafts import client as splitShafts
@@ -9,6 +12,9 @@ from ..Shared.KineticBatteryEcs import completeOf, facingOf, registerBlocks, reg
 from . import ClutchPose, KineticPhases
 
 compFactory = clientApi.GetEngineCompFactory()
+
+_REPEAT_SECONDS = 0.2
+_taken = {"press": None, "cell": None, "at": 0.0}
 
 
 class KineticBatteryPose(ClutchPose.ClutchPose):
@@ -28,18 +34,35 @@ def _carriedName():
     return item.get("newItemName", "") if item.get("count", 0) > 0 else ""
 
 
-def _intercept(args):
-    held = _carriedName()
-    if held == KineticBattery.CHARGED_BATTERY:
-        return True
-    if held != KineticBattery.KINETIC_BATTERY or args.get("blockName", "") != KineticBattery.KINETIC_BATTERY:
-        return False
-    if _isSneaking():
-        return False
-    dimensionId = compFactory.CreateGame(levelId).GetCurrentDimension()
-    entity = ClientWorld().getEntityByPos((args["x"], args["y"], args["z"]), dimensionId)
+def _swaps(cell):
+    entity = ClientWorld().getEntityByPos(cell, compFactory.CreateGame(levelId).GetCurrentDimension())
     comp = entity.getComponent(KineticBattery.COMPONENT) if entity is not None else None
-    return comp is not None and KineticBattery.swap(bool(comp.discharging), int(comp.level), 0.0, held, True) is not None
+    return comp is not None and KineticBattery.swap(
+        bool(comp.discharging), int(comp.level), 0.0, KineticBattery.KINETIC_BATTERY, True) is not None
+
+
+def _press():
+    return currentPress() if currentPress else None
+
+
+def _repeats(cell, now):
+    same = _press() == _taken["press"] if currentPress else cell == _taken["cell"]
+    return same and 0 <= now - _taken["at"] < _REPEAT_SECONDS
+
+
+def _intercept(args):
+    held, cell, now = _carriedName(), (args["x"], args["y"], args["z"]), time.time()
+    if held == KineticBattery.KINETIC_BATTERY:
+        if args.get("blockName", "") != KineticBattery.KINETIC_BATTERY or _isSneaking():
+            return False
+        if _repeats(cell, now):
+            return True
+        if not _swaps(cell):
+            return False
+    elif held != KineticBattery.CHARGED_BATTERY:
+        return False
+    _taken.update(press=_press(), cell=cell, at=now)
+    return True
 
 
 def _goggles(ctx):

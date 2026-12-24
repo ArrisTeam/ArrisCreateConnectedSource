@@ -9,6 +9,8 @@ from .Brake import BRAKE, brakeComponents
 
 class CreateConnectedBrakeComponent(Component):
     powered = Field(default=False, persistent=True)
+    owner = Field(default="", persistent=True)
+    overpowered = Field(default=False)
 
 
 class CreateConnectedOverstressClutchComponent(Component):
@@ -16,6 +18,7 @@ class CreateConnectedOverstressClutchComponent(Component):
     delay = Field(default=0, persistent=True)
     clutchState = Field(default=OverstressClutch.COUPLED, persistent=True)
     powered = Field(default=False, persistent=True)
+    owner = Field(default="", persistent=True)
 
 
 class CreateConnectedOverstressClutchWrench(Behaviour, IWrenchable):

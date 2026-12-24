@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 
 from ..Shared import KineticBattery, KineticBridge
-from ..Shared.InvertedTransmissions import BASE_BLOCKS, INVERTED_CLUTCH, chargedFor
+from ..Shared.InvertedTransmissions import BASE_BLOCKS, INVERTED_GEARSHIFT
 from . import Mechanics
 
 
@@ -35,11 +35,12 @@ def _refreshInverted(name, pos, dimension):
     entity = World.ServerWorld().getEntityByPos(pos, dimension)
     if block.get("name") != name or (entity is not None and entity.blockName != name):
         return False
-    World._onPlaced({"blockName": name, "posX": pos[0], "posY": pos[1], "posZ": pos[2], "dimension": dimension})
-    rpm = entity.getComponent("RPMComponent") if entity is not None and name == INVERTED_CLUTCH else None
-    if rpm is not None:
-        states = World.compFactory.CreateBlockState(World.levelId).GetBlockStates(pos, dimension) or {}
-        charged = chargedFor(World._signalAt(pos, dimension))
-        if bool(rpm.clutchPowered) != charged and states.get(Mechanics.CHARGED) == charged:
-            World._setClutchCharged(pos, dimension, charged, not charged)
+    powered = World._signalAt(pos, dimension) > 0
+    if name == INVERTED_GEARSHIFT:
+        World._setGearshiftPowered(pos, dimension, powered)
+        return True
+    states = World.compFactory.CreateBlockState(World.levelId).GetBlockStates(pos, dimension) or {}
+    rpm = entity.getComponent("RPMComponent") if entity is not None else None
+    if bool(states.get(Mechanics.CHARGED)) == powered or (rpm is not None and bool(rpm.clutchPowered) == powered):
+        World._setClutchPowered(pos, dimension, powered)
     return True

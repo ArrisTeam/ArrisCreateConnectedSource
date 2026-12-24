@@ -11,6 +11,7 @@ HORIZONTAL_FACINGS = ("north", "east", "south", "west")
 
 CAPACITY = 7
 MAX_DEPTH = 10
+ENDLESS_LOOPS = 101
 SMOKE_CHANCE = 0.2
 MAX_SIGNAL = 15
 
@@ -142,6 +143,8 @@ class Machine(object):
         self.loopCounter = 0
         self.lastBack = 0
         self.lastSide = False
+        self.notified = False
+        self.reconfigured = False
         self.output = 0
         self.published = 0
         self.extOut = False
@@ -150,6 +153,7 @@ class Machine(object):
         self.stretching = False
         self.level = 0
         self.overloaded = False
+        self.endless = False
         self._tickStart = 0
         self._tickPeak = 0
 
@@ -159,6 +163,7 @@ class Machine(object):
     def setProgram(self, program):
         self.program = list(program)
         reset(self)
+        self.reconfigured = True
 
 
 def _emit(machine, signal):
@@ -259,19 +264,23 @@ def _execute(machine):
     while True:
         index = machine.current
         if not 0 <= index < len(machine.program):
+            dropped = machine.signal != 0
             machine.current = -1
             _emit(machine, 0)
-            return
+            return dropped
         nextIndex, immediate = _run(machine, index)
         _emit(machine, _rowSignal(machine, index))
         machine.current = nextIndex
         if not immediate:
             machine.loopCounter = 0
-            return
+            return False
         if depth >= MAX_DEPTH:
             machine.loopCounter += 1
             machine.overloaded = True
-            return
+            if machine.loopCounter > ENDLESS_LOOPS:
+                machine.loopCounter = 0
+                machine.endless = True
+            return False
         depth += 1
 
 
@@ -305,18 +314,29 @@ def neighborChanged(machine, back, side):
     _redstoneUpdate(machine, back)
 
 
+def _recheck(machine):
+    if machine.lastBack and not machine.lastSide:
+        _redstoneUpdate(machine, machine.lastBack)
+
+
 def blockEntityTick(machine):
     if machine.idle():
         return
-    _execute(machine)
+    if _execute(machine):
+        _recheck(machine)
     machine.previousInput = machine.currentInput
 
 
 def step(machine, back, side):
     machine._tickStart = machine._tickPeak = machine.signal
-    machine.overloaded = False
+    machine.overloaded = machine.endless = False
+    if machine.reconfigured:
+        _recheck(machine)
     if back != machine.lastBack or side != machine.lastSide:
         neighborChanged(machine, back, side)
+    elif machine.notified:
+        _recheck(machine)
+    machine.reconfigured = machine.notified = False
     blockEntityTick(machine)
     if machine._tickStart == 0 and machine.signal == 0:
         machine.output = machine._tickPeak

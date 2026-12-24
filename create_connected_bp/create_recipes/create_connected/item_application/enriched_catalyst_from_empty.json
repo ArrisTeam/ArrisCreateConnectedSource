@@ -1,0 +1,1 @@
+{"id":"create_connected:item_application/enriched_catalyst_from_empty","type":"create:item_application","ingredients":[{"item":"createnuclear:enriched_soul_soil"},{"item":"create_connected:empty_fan_catalyst"}],"results":[{"item":"create_connected:fan_enriched_catalyst"}]}

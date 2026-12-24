@@ -3,9 +3,8 @@
 from ..CreateSDK.ServerKinetics import KineticConnectSystem, ServerWorld, _refreshGearshiftPowered
 from ..CreateSDK.ServerPlacements import ClutchPlacement, getAuxFromBlockStates
 from ..QuModLibs.Server import levelId, serverApi
-from ..Shared.InvertedTransmissions import (INVERTED_CLUTCH, INVERTED_GEARSHIFT, chargeChange, chargedFor,
-                                            registerBlocks)
-from .EventListen import listenServerEvent
+from ..Shared.InvertedTransmissions import INVERTED_CLUTCH, INVERTED_GEARSHIFT, chargedFor, registerBlocks
+from .SignalWatch import watchState
 
 compFactory = serverApi.GetEngineCompFactory()
 
@@ -42,21 +41,21 @@ class InvertedGearshiftPlacement(ClutchPlacement):
         _placeWithInvertedCharge(self, args)
 
 
-def _setClutchCharged(blockPos, dimensionId, charged, reattachNextTick):
+def _setClutchPowered(blockPos, dimensionId, powered):
     serverWorld = ServerWorld()
     entity = serverWorld.getEntityByPos(blockPos, dimensionId)
-    if not entity:
-        compFactory.CreateBlockState(levelId).SetBlockStates(blockPos, {"create:charged": charged}, dimensionId)
-        return
     kineticSystem = serverWorld.getSystem(KineticConnectSystem)
-    if not kineticSystem:
+    if entity and kineticSystem:
+        kineticSystem._detachKinetics(entity)
+    compFactory.CreateBlockState(levelId).SetBlockStates(blockPos, {"create:charged": not powered}, dimensionId)
+    if not entity:
+        if hasattr(kineticSystem, "switchedAway"):
+            kineticSystem.switchedAway([blockPos], dimensionId)
         return
-    kineticSystem._detachKinetics(entity)
-    compFactory.CreateBlockState(levelId).SetBlockStates(blockPos, {"create:charged": charged}, dimensionId)
     rpmComp = entity.getComponent("RPMComponent")
     if rpmComp:
-        rpmComp.clutchPowered = charged
-    if reattachNextTick:
+        rpmComp.clutchPowered = not powered
+    if kineticSystem and powered:
         serverWorld.scheduleTick(blockPos, dimensionId, 1, _reattachClutch)
 
 
@@ -68,38 +67,11 @@ def _reattachClutch(blockPos, dimensionId):
         kineticSystem._attachKinetics(entity)
 
 
-def _onStrengthChanged(args):
-    blockName = args.get("blockName", "")
-    if blockName != INVERTED_CLUTCH and blockName != INVERTED_GEARSHIFT:
-        return
-    change = chargeChange(args["oldStrength"], args["newStrength"])
-    if change is None:
-        return
-    charged, reattachNextTick = change
-    blockPos = (args["posX"], args["posY"], args["posZ"])
-    dimensionId = args["dimensionId"]
-    if blockName == INVERTED_GEARSHIFT:
-        _refreshGearshiftPowered(blockPos, dimensionId, charged, True)
-    else:
-        _setClutchCharged(blockPos, dimensionId, charged, reattachNextTick)
-
-
-def _onPlaced(args):
-    blockName = args.get("blockName", "")
-    if blockName != INVERTED_CLUTCH and blockName != INVERTED_GEARSHIFT:
-        return
-    blockPos = (args["posX"], args["posY"], args["posZ"])
-    dimensionId = args["dimension"]
-    charged = chargedFor(_signalAt(blockPos, dimensionId))
-    if blockName == INVERTED_GEARSHIFT:
-        _refreshGearshiftPowered(blockPos, dimensionId, charged, False)
-        return
-    states = compFactory.CreateBlockState(levelId).GetBlockStates(blockPos, dimensionId) or {}
-    if bool(states.get("create:charged")) != charged:
-        _setClutchCharged(blockPos, dimensionId, charged, not charged)
+def _setGearshiftPowered(blockPos, dimensionId, powered):
+    _refreshGearshiftPowered(blockPos, dimensionId, not powered, False)
 
 
 def registerInvertedTransmissions(ctx):
     registerBlocks(ctx.ext)
-    listenServerEvent("BlockStrengthChangedServerEvent", _onStrengthChanged)
-    listenServerEvent("ServerPlaceBlockEntityEvent", _onPlaced)
+    watchState(INVERTED_CLUTCH, "create:charged", _setClutchPowered, whenPowered=False)
+    watchState(INVERTED_GEARSHIFT, "create:charged", _setGearshiftPowered, whenPowered=False)

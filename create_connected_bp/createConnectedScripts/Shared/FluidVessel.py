@@ -25,6 +25,13 @@ OFFSETS = {"down": (0, -1, 0), "up": (0, 1, 0), "north": (0, 0, -1), "south": (0
            "west": (-1, 0, 0)}
 CONNECT_STATES = {name: "create_connected:" + name for name in DIRECTIONS}
 FACES = ("down", "up", "north", "south", "west", "east")
+HORIZONTAL_AXIS_STATES = {
+    "create:item_vault": "create:axis", "create:rope_pulley": "create:axis", "create:rotation_speed_controller": "create:axis",
+    "create:metal_girder_encased_shaft": "create:axis", "create:small_bogey": "create:axis", "create:large_bogey": "create:axis",
+    "create:sequenced_gearshift": "create:horizontal_axis",
+}
+for _name in BLOCKS:
+    HORIZONTAL_AXIS_STATES[_name] = AXIS_STATE
 
 TRANSFORMATION = {"x": [0, 0, 90], "z": [90, 0, 0]}
 _SHOWN_AT = {

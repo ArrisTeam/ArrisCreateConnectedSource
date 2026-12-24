@@ -16,9 +16,7 @@ MAX_DELAY = 60 * 20 * 60
 
 DELAY_TITLE = "解耦延迟"
 UNCOUPLED_LABEL = "未耦合"
-UNCOUPLED_EXPLANATION = ("该离合器因应力过载断开。", "请修复网络，然后用扳手或红石脉冲信号重置该离合器。")
-
-_AXES = ("z", "y", "x")
+UNCOUPLED_EXPLANATION = ("该离合器因应力过载_断开_。", "请修复网络，然后用_扳手_或_红石脉冲信号__重置_该离合器。")
 
 
 def tick(state, powered, overstressed, delay, maxDelay):
@@ -49,7 +47,3 @@ def valueBoxOnSide(facing, side):
     if facing not in (1, 3, 5):
         return True
     return side // 2 != facing // 2
-
-
-def axisFromAux(aux):
-    return _AXES[(int(aux) // 4) % 3]

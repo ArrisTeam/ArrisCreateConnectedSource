@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+import math
 from collections import OrderedDict
 
 BLOCK = "create_connected:copycat_block"
@@ -54,6 +55,8 @@ SHAPES = OrderedDict([
 ])
 
 
+ASSISTED = (SLAB, BEAM, VERTICAL_STEP)
+
 TRAITS = {
     STAIRS: OrderedDict([("minecraft:placement_direction", {"enabled_states": [CARDINAL_STATE]}),
                          ("minecraft:placement_position", {"enabled_states": [VERTICAL_HALF_STATE]})]),
@@ -76,6 +79,14 @@ def permutations(shape):
 
 def appearanceStates(shape):
     return [(name, list(values)) for name, values in SHAPES[shape].items()]
+
+
+CONNECTION_STATES = {FENCE: tuple(SIDE_STATES.values()), WALL: tuple(WALL_SIDE_STATES.values()), STAIRS: (SHAPE_STATE,),
+                     FENCE_GATE: (IN_WALL_STATE,)}
+
+
+def isUnconnected(shape, states):
+    return shape in CONNECTION_STATES and all(states.get(name) == SHAPES[shape][name][0] for name in CONNECTION_STATES[shape])
 
 
 def boardFaces(states):
@@ -105,6 +116,8 @@ _NEGATIVE = {"x": "west", "y": "down", "z": "north"}
 CLOCKWISE = {"north": "east", "east": "south", "south": "west", "west": "north"}
 COUNTER_CLOCKWISE = {value: key for key, value in CLOCKWISE.items()}
 _REACH = 2 / 16.0
+_ON_BORDER = 1e-3
+_BOARD_DEPTH = 1 / 16.0
 
 
 def faceName(face):
@@ -163,6 +176,13 @@ def verticalStepFacing(face, hit):
     return _STEP_HORIZONTAL[(face, zOffset if AXIS_OF[face] == "x" else xOffset)]
 
 
+def facedPlacement(shape, face, hit, heading):
+    states = {CARDINAL_STATE: heading}
+    if shape == STAIRS:
+        states[VERTICAL_HALF_STATE] = "top" if face == "down" or (face != "up" and hit[1] > 0.5) else "bottom"
+    return states
+
+
 def boardAddedFace(states, face, hit):
     opposite = OPPOSITE[face]
     replace = False
@@ -171,9 +191,8 @@ def boardAddedFace(states, face, hit):
         replace = abs(boundary - hit[_AXIS_INDEX[AXIS_OF[opposite]]]) < _REACH
     if not replace and not states.get(FACE_STATES[face]):
         local = hit[_AXIS_INDEX[AXIS_OF[face]]]
-        offset = local - (1.0 if local >= 0.5 else 0.0)
-        sign = 1 if face in ("up", "south", "east") else -1
-        replace = offset != 0 and (offset > 0) == (sign > 0) and abs(offset) < _REACH
+        offset = local - math.floor(local + 0.5)
+        replace = _ON_BORDER < (offset if face in ("up", "south", "east") else -offset) < _REACH
     if not replace:
         return None
     return opposite if not states.get(FACE_STATES[opposite]) else face
@@ -183,19 +202,16 @@ def boardRemovedFace(states, face, hit):
     present = boardFaces(states)
     if len(present) <= 1:
         return None
-    options = []
-    for candidate in present:
-        boundary = 1.0 if candidate in ("up", "south", "east") else 0.0
-        if abs(boundary - hit[_AXIS_INDEX[AXIS_OF[candidate]]]) < _REACH:
-            options.append(candidate)
-    if len(options) > 1:
-        backup = options[0]
-        options = [candidate for candidate in options if AXIS_OF[candidate] == AXIS_OF[face]] or [backup]
-    return options[0] if options else None
+
+    def gap(candidate):
+        return abs((1.0 if candidate in ("up", "south", "east") else 0.0) - hit[_AXIS_INDEX[AXIS_OF[candidate]]])
+
+    options = [candidate for candidate in present if gap(candidate) < _REACH] or [min(present, key=gap)]
+    return ([candidate for candidate in options if AXIS_OF[candidate] == AXIS_OF[face]] or options)[0]
 
 
 def stackTarget(clickedName, clickedStates, targetName, targetStates, itemName, face, click, sneaking):
-    if itemName == SLAB and not sneaking:
+    if itemName == SLAB and clickedName == SLAB and not sneaking:
         return None
     for adjacent, name, states, hit in ((False, clickedName, clickedStates, tuple(click)),
                                         (True, targetName, targetStates, localHit(face, click))):
@@ -212,6 +228,126 @@ def stackTarget(clickedName, clickedStates, targetName, targetStates, itemName, 
                 out[FACE_STATES[added]] = True
                 return adjacent, out
     return None
+
+
+def _slice(face, depth):
+    box = [0.0, 0.0, 0.0, 1.0, 1.0, 1.0]
+    axis = _AXIS_INDEX[AXIS_OF[face]]
+    if face == _POSITIVE[AXIS_OF[face]]:
+        box[axis] = 1.0 - depth
+    else:
+        box[axis + 3] = depth
+    return tuple(box)
+
+
+def stackedBoxes(before, after):
+    boxes = []
+    axis = before.get(AXIS_STATE)
+    if axis in AXES and before.get(SLAB_TYPE_STATE) != after.get(SLAB_TYPE_STATE):
+        boxes.append(_slice((_POSITIVE if before.get(SLAB_TYPE_STATE) == "bottom" else _NEGATIVE)[axis], 0.5))
+    boxes.extend(_slice(face, _BOARD_DEPTH) for face, state in FACE_STATES.items()
+                 if after.get(state) and not before.get(state))
+    return boxes
+
+
+_OCTANTS = [(x, y, z) for y in (0, 1) for z in (0, 1) for x in (0, 1)]
+
+
+def boardBoxes(states):
+    return [_slice(face, _BOARD_DEPTH) for face in boardFaces(states) or ("down",)]
+
+
+def _post(half, height):
+    return (0.5 - half, 0.0, 0.5 - half, 0.5 + half, height, 0.5 + half)
+
+
+def _arm(side, half, height):
+    box = list(_post(half, height))
+    axis = _AXIS_INDEX[AXIS_OF[side]]
+    if side == _POSITIVE[AXIS_OF[side]]:
+        box[axis + 3] = 1.0
+    else:
+        box[axis] = 0.0
+    return tuple(box)
+
+
+def fenceBoxes(states, height=1.0):
+    return [_post(2 / 16.0, height)] + [_arm(side, 2 / 16.0, height) for side in HORIZONTALS if states.get(SIDE_STATES[side])]
+
+
+def wallBoxes(states, low=14 / 16.0, tall=1.0):
+    heights = {"low": low, "tall": tall}
+    boxes = [_post(4 / 16.0, tall)] if states.get(WALL_POST_STATE) else []
+    boxes.extend(_arm(side, 3 / 16.0, heights[states[WALL_SIDE_STATES[side]]]) for side in HORIZONTALS
+                 if states.get(WALL_SIDE_STATES[side]) in heights)
+    return boxes
+
+
+def _onSide(octant, side):
+    axis = AXIS_OF[side]
+    return octant[_AXIS_INDEX[axis]] == int(side == _POSITIVE[axis])
+
+
+def _inStairs(octant, facing, half, shape):
+    if _onSide(octant, "up" if half == "top" else "down"):
+        return True
+    front = _onSide(octant, facing)
+    if shape == "straight":
+        return front
+    corner = _onSide(octant, (COUNTER_CLOCKWISE if shape.endswith("left") else CLOCKWISE)[facing])
+    return (front or corner) if shape.startswith("inner") else (front and corner)
+
+
+def stairBoxes(states):
+    facing, half, shape = states[CARDINAL_STATE], states[VERTICAL_HALF_STATE], jeStairShape(states)
+    left = set(octant for octant in _OCTANTS if _inStairs(octant, facing, half, shape))
+    boxes = []
+    for start in _OCTANTS:
+        if start not in left:
+            continue
+        cells = [start]
+        for axis in (0, 2, 1):
+            grown = [tuple(value + (index == axis) for index, value in enumerate(cell)) for cell in cells]
+            if left.issuperset(grown):
+                cells += grown
+        left.difference_update(cells)
+        boxes.append(tuple(value / 2.0 for value in cells[0]) + tuple((value + 1) / 2.0 for value in cells[-1]))
+    return boxes
+
+
+OUTLINES = OrderedDict([(STAIRS, stairBoxes), (FENCE, fenceBoxes), (WALL, wallBoxes), (BOARD, boardBoxes)])
+
+
+def pickBoxes(view):
+    states = view.states()
+    return OUTLINES[view.name](states) if all(name in states for name in SHAPES[view.name]) else None
+
+
+def leavesCell(origin, direction):
+    distance, axis = min(((float(direction[index] > 0) - origin[index]) / direction[index], index)
+                         for index in range(3) if direction[index])
+    return distance, (_POSITIVE if direction[axis] > 0 else _NEGATIVE)["xyz"[axis]]
+
+
+_RAY_END = 0.5 - 1 / 64.0
+
+
+def deployerHeading(facing):
+    return facing if facing in CLOCKWISE else "east"
+
+
+def deployerPlacement(shape, facing):
+    face = OPPOSITE[facing]
+    hit = tuple(0.5 + NORMALS[facing][index] * _RAY_END for index in range(3))
+    if shape == SLAB:
+        return slabPlacement(face, hit, AXIS_OF[facing])
+    if shape == BEAM:
+        return {AXIS_STATE: AXIS_OF[facing]}
+    if shape == VERTICAL_STEP:
+        return {FACING_STATE: verticalStepFacing(face, hit)}
+    if shape == BOARD:
+        return {state: name == facing for name, state in FACE_STATES.items()}
+    return facedPlacement(shape, face, hit, deployerHeading(facing)) if shape in TRAITS else {}
 
 
 def gateInLine(states, side):
@@ -336,6 +472,17 @@ def _transformStairs(out, states, transform):
     out[CARDINAL_STATE] = facing
     out[VERTICAL_HALF_STATE] = half
     return out
+
+
+def registerOpenableGate(ctx):
+    if ctx.hasCapability("openable_blocks"):
+        ctx.ext.registerOpenableBlock(FENCE_GATE, "fence_gate", {"open": OPEN_STATE, "facing": CARDINAL_STATE})
+
+
+def registerPickBoxes(ctx, side):
+    if ctx.hasCapability("pick_boxes"):
+        from ..CreateSDK import PickBoxes
+        getattr(PickBoxes, side).register(OUTLINES, pickBoxes)
 
 
 def registerCopycatMaterials(ctx):

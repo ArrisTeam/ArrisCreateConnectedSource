@@ -9,4 +9,8 @@ PROCESSING_TYPES = {
     "create_connected:fan_haunting_catalyst": "haunting",
 }
 
-ALL_CATALYSTS = (EMPTY_FAN_CATALYST,) + tuple(sorted(PROCESSING_TYPES))
+ENRICHED_FAN_CATALYST = "create_connected:fan_enriched_catalyst"
+ENRICHED = "createnuclear:enriched"
+ENRICHED_RECIPE = "create_connected:item_application/enriched_catalyst_from_empty"
+
+ALL_CATALYSTS = (EMPTY_FAN_CATALYST,) + tuple(sorted(PROCESSING_TYPES)) + (ENRICHED_FAN_CATALYST,)

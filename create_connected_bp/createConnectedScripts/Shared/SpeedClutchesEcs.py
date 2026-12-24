@@ -28,7 +28,7 @@ def blockComponents():
     from ..CreateSDK.Components import (NetworkComponent, ParticleEffectComponent, RPMComponent, ShaftConnectComponent,
                                         SixFacingComponent, StressTransmitterComponent)
 
-    return [(SixFacingComponent,), (NetworkComponent,), (RPMComponent,), (ParticleEffectComponent, 0.225, 0.35),
+    return [(SixFacingComponent,), (NetworkComponent,), (RPMComponent,), (ParticleEffectComponent, 0.75, 0.65),
             (StressTransmitterComponent,), (ShaftConnectComponent, _axisConnect()),
             (CreateConnectedSpeedClutchComponent,)]
 

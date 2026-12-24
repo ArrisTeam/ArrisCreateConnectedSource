@@ -2,15 +2,19 @@
 
 from ..CreateSDK.AnalogLeverServer import _analogLeverUse
 from ..CreateSDK.ItemData import deserializeItemDict, serializeItemDict
-from ..CreateSDK.LinkedTransmitterServer import (_frequencyItem, _isCreativeMode, _playWrenchRemoveSound, _spend,
-                                                 breakIfUnsupported, giveItemToPlayer, isAxe, playControllerPutSound,
-                                                 playControllerTakeSound, playWorldSound)
+from ..CreateSDK.LinkedTransmitterServer import (_frequencyItem, _isCreativeMode, _playWrenchRemoveSound, _spend, acceptUse,
+                                                 breakIfUnsupported, checkCooldown, giveItemToPlayer, isAxe,
+                                                 isCrosshairAim, playControllerPutSound, playControllerTakeSound,
+                                                 playWorldSound)
 from ..CreateSDK.ContraptionAttach import registerFaceAttachedBlock
+from ..CreateSDK.ContraptionStorage import registerSnapshotRestore
+from ..CreateSDK.DualSlots import hit as dualHit
 from ..CreateSDK.Ecs import System, registerSystem
 from ..CreateSDK.Faces import faceAttachedTurn
 from ..CreateSDK.FrequencyHolders import server as frequencyHolders
 from ..CreateSDK.Log import diagnostic
-from ..CreateSDK.ServerInteractions import onBlock
+from ..CreateSDK.ServerConsumedUse import register as registerConsumedUse
+from ..CreateSDK.ServerInteractions import CONSUMED_NO_SWING, onBlock, onMatch, swingPlayerHand
 from ..CreateSDK.ServerKinetics import ServerWorld
 from ..CreateSDK.ServerPlacements import getAuxFromBlockStates
 from ..CreateSDK.ServerRedstone import getBlockStates, writeStates
@@ -25,17 +29,22 @@ compFactory = serverApi.GetEngineCompFactory()
 SYSTEM_PRIORITY = 535
 ANALOG_COMPONENT = "AnalogLeverComponent"
 CONVERT_PRIORITY = 10
-WRENCH = "create:wrench"
-LINKED_CONTROLLER = "create:linked_controller"
-HONEYCOMB = "minecraft:honeycomb"
+WRENCH_PRIORITY = 55
+PRESS_NAME = "lever"
+REPEAT_COOLDOWN = 0.2
 ADD_ITEM_SOUND = "block.itemframe.add_item"
 WAX_ON = ("copper.wax.on", "create:copper_wax_on")
 WAX_OFF = ("copper.wax.off", "create:copper_wax_off")
 _GAME_TYPE = serverApi.GetMinecraftEnum().GameType
 _ITEM_POS = serverApi.GetMinecraftEnum().ItemPosType
 
+_REFUSED = CONSUMED_NO_SWING or True
+
+_LOOKING = {2: "south", 3: "north", 4: "east", 5: "west"}
+
 _handles = {}
 _ext = []
+_reverted = {}
 
 
 def _key(pos, dimensionId):
@@ -75,6 +84,11 @@ def _join(entity):
         handle.setStrength(strength)
         return
     _handles[(pos, dimensionId)] = _ext[0].redstone.addTransmitter(first, last, pos, dimensionId, strength=strength)
+
+
+def _onRestored(entity, _comp, _snapshot):
+    if entity.blockPos is not None and _key(entity.blockPos, entity.dimensionId) in _handles:
+        _join(entity)
 
 
 def _strengthOf(entity, states):
@@ -150,18 +164,23 @@ def _setLocked(entity, locked):
     particleAt(dimensionId, _center(pos), particle)
 
 
-def _wax(ctx, entity, locked):
-    name = ctx.handItemName
-    aux = int((ctx.handItem or {}).get("newAuxValue", 0) or 0)
-    if name == HONEYCOMB and not locked:
-        _setLocked(entity, True)
-        _spend(ctx, "wax_on")
-        return True
-    if locked and isAxe(name, aux):
-        _setLocked(entity, False)
-        _spend(ctx, "wax_off")
-        return True
-    return False
+class _Click(object):
+    deployer = False
+
+    def __init__(self, playerId, blockPos, dimensionId):
+        self.playerId, self.blockPos, self.dimensionId = playerId, blockPos, dimensionId
+
+
+def _claim(ctx):
+    if acceptUse:
+        return acceptUse(ctx, PRESS_NAME)
+    return checkCooldown(ctx.playerId, tuple(int(v) for v in ctx.blockPos), REPEAT_COOLDOWN)
+
+
+def _waxes(ctx, locked):
+    if not locked:
+        return True if ctx.handItemName == Rules.HONEYCOMB else None
+    return False if isAxe(ctx.handItemName, int((ctx.handItem or {}).get("newAuxValue", 0) or 0)) else None
 
 
 def _clicked(ctx):
@@ -172,52 +191,76 @@ def _clicked(ctx):
     face, facing = states.get(Rules.FACE_STATE), states.get(Rules.FACING_STATE)
     if face not in Rules.FACES or facing not in Rules.HORIZONTAL:
         return None
-    return entity, face, facing, bool(states.get(Rules.LOCKED_STATE)), (ctx.clickX, ctx.clickY, ctx.clickZ)
+    return entity, face, facing, bool(states.get(Rules.LOCKED_STATE))
 
 
-def _frequencyOrWax(ctx, clicked):
-    entity, face, facing, locked, hit = clicked
-    if not ctx.sneaking and not locked and ctx.handItemName not in (WRENCH, LINKED_CONTROLLER):
-        first = Rules.hitSlot(face, facing, hit)
-        if first is not None:
-            setFrequency(entity, first, _frequencyItem(ctx.handItem))
-            playWorldSound(ADD_ITEM_SOUND, _center(ctx.blockPos), ctx.dimensionId, 0.25, 0.1)
-            return True
-    return _wax(ctx, entity, locked)
+def _writeFrequency(ctx, entity, first):
+    setFrequency(entity, first, _frequencyItem(ctx.handItem))
+    playWorldSound(ADD_ITEM_SOUND, _center(ctx.blockPos), ctx.dimensionId, 0.25, 0.1)
+
+
+def _useBase(ctx, entity):
+    if entity.blockName == Rules.ANALOG_LEVER:
+        return _analogLeverUse(ctx)
+    if not ctx.sneaking and _claim(ctx):
+        _use(entity)
+    return True
+
+
+def _target(ctx, entity, face, facing):
+    return Rules.clickTarget(entity.blockName, face, facing, (ctx.clickX, ctx.clickY, ctx.clickZ), dualHit or None,
+                             not isCrosshairAim(ctx.playerId))
+
+
+def _holdsWrench(ctx):
+    return ctx.handItemName == Rules.WRENCH and not ctx.sneaking and ctx.blockName in Rules.BLOCKS
+
+
+def _onWrench(ctx):
+    clicked = _clicked(ctx)
+    if clicked is None:
+        return None
+    entity, face, facing, locked = clicked
+    if _target(ctx, entity, face, facing) == Rules.BASE:
+        return _useBase(ctx, entity)
+    if locked or not _claim(ctx):
+        return True
+    _reverted[ctx.playerId] = _key(ctx.blockPos, ctx.dimensionId)
+    return None
 
 
 def _onUse(ctx):
-    if ctx.sneaking and not ctx.isEmpty:
-        return None
     clicked = _clicked(ctx)
     if clicked is None:
         return None
-    if ctx.handItemName == LINKED_CONTROLLER:
+    entity, face, facing, locked = clicked
+    if ctx.deployer:
+        return _deployerUse(ctx, entity, face, facing)
+    if ctx.handItemName == Rules.LINKED_CONTROLLER:
         return True
-    if _frequencyOrWax(ctx, clicked):
+    target = _target(ctx, entity, face, facing)
+    if target in Rules.SLOTS and not ctx.sneaking and not locked and ctx.handItemName != Rules.WRENCH:
+        if _claim(ctx):
+            _writeFrequency(ctx, entity, target == Rules.FIRST)
         return True
-    entity, face, facing, locked, hit = clicked
-    if Rules.hitsBase(face, facing, hit):
-        if not ctx.sneaking:
-            _use(entity)
+    waxes = _waxes(ctx, locked)
+    if waxes is not None:
+        if _claim(ctx):
+            _setLocked(entity, waxes)
+            _spend(ctx, "wax_on" if waxes else "wax_off")
         return True
+    if target == Rules.BASE:
+        return _useBase(ctx, entity)
     return True if locked else None
 
 
-def _onAnalogUse(ctx):
-    clicked = _clicked(ctx)
-    if clicked is None:
+def _deployerUse(ctx, entity, face, facing):
+    if ctx.isEmpty:
         return None
-    if ctx.handItemName == LINKED_CONTROLLER:
-        return True
-    if _frequencyOrWax(ctx, clicked):
-        return True
-    _entity, face, facing, locked, hit = clicked
-    if Rules.hitsBase(face, facing, hit):
-        return _analogLeverUse(ctx)
-    if ctx.sneaking and not ctx.isEmpty:
-        return None
-    return True if locked else None
+    if ctx.handItemName in (Rules.WRENCH, Rules.LINKED_CONTROLLER):
+        return _useBase(ctx, entity)
+    _writeFrequency(ctx, entity, Rules.deployerSlot(face, facing, ctx.clickedFace))
+    return True
 
 
 def _playerFacing(playerId):
@@ -243,42 +286,41 @@ def _takeOne(playerId):
     return True
 
 
-def _convert(playerId, pos, dimensionId, vanilla):
-    linked = Rules.linkedFor(vanilla)
-    states = compFactory.CreateBlockState(levelId).GetBlockStates(pos, dimensionId) or {}
-    if vanilla == Rules.VANILLA_LEVER:
-        face, facing, powered = Rules.fromVanillaLever(states, _playerFacing(playerId))
-    else:
-        face, facing, _powered = Rules.fromVanillaButton(states, _playerFacing(playerId))
-        powered = False
-    return _placeLinked(playerId, pos, dimensionId, linked, {Rules.FACE_STATE: face, Rules.FACING_STATE: facing,
-                                                             Rules.POWERED_STATE: powered, Rules.LOCKED_STATE: False})
-
-
-def _placeLinked(playerId, pos, dimensionId, linked, states):
-    aux = getAuxFromBlockStates(linked, states)
-    if aux is None:
-        return False
-    if compFactory.CreateGame(levelId).GetPlayerGameType(playerId) != _GAME_TYPE.Creative and not _takeOne(playerId):
+def _convert(pos, dimensionId, base, facing, take):
+    linked, states = Rules.converted(base, getBlockStates(pos, dimensionId) or {}, facing) or (None, None)
+    aux = getAuxFromBlockStates(linked, states) if linked else None
+    if aux is None or not take():
         return False
     compFactory.CreateBlockInfo(levelId).SetBlockNew(pos, {"name": linked, "aux": aux}, 0, dimensionId)
     playControllerPutSound(pos, dimensionId)
     return True
 
 
+def _convertByPlayer(playerId, pos, dimensionId, base):
+    return _claim(_Click(playerId, pos, dimensionId)) and _convert(
+        pos, dimensionId, base, _playerFacing(playerId), lambda: _isCreativeMode(playerId) or _takeOne(playerId))
+
+
+def _onDeployerBase(ctx):
+    if not ctx.deployer or ctx.handItemName != Rules.ITEM:
+        return None
+
+    def take():
+        ctx.deployerConsume(1)
+        return True
+
+    return _convert(tuple(int(v) for v in ctx.blockPos), ctx.dimensionId, ctx.blockName, _LOOKING.get(ctx.clickedFace, "north"), take)
+
+
 def _onMainAnalogLever(ctx):
+    if ctx.deployer:
+        return _onDeployerBase(ctx)
     if ctx.handItemName != Rules.ITEM or ctx.playerId not in (serverApi.GetPlayerList() or ()):
         return None
-    if not _canBuild(ctx.playerId):
-        return None
     pos = tuple(int(v) for v in ctx.blockPos)
-    states = getBlockStates(pos, ctx.dimensionId) or {}
-    face, facing = states.get(Rules.FACE_STATE), states.get(Rules.FACING_STATE)
-    if face not in Rules.FACES or facing not in Rules.HORIZONTAL:
-        return None
-    _placeLinked(ctx.playerId, pos, ctx.dimensionId, Rules.ANALOG_LEVER,
-                 {Rules.FACE_STATE: face, Rules.FACING_STATE: facing, Rules.POWER_STATE: 0, Rules.LOCKED_STATE: False})
-    return True
+    if _canBuild(ctx.playerId) and _convertByPlayer(ctx.playerId, pos, ctx.dimensionId, Rules.MAIN_ANALOG_LEVER):
+        return True
+    return _REFUSED
 
 
 def _conversionTarget(args, playerId):
@@ -291,15 +333,28 @@ def _conversionTarget(args, playerId):
     return (int(args.get("x", 0)), int(args.get("y", 0)), int(args.get("z", 0))), vanilla
 
 
+def _stillWrenching(playerId, args):
+    cell = _key((args.get("x", 0), args.get("y", 0), args.get("z", 0)), args.get("dimensionId", 0))
+    if _reverted.get(playerId) != cell or (args.get("itemDict") or {}).get("newItemName") == Rules.ITEM:
+        return False
+    if not _claim(_Click(playerId, *cell)):
+        return True
+    del _reverted[playerId]
+    return False
+
+
 def _onBlockUse(args):
     if args.get("cancel"):
         return
     playerId = args.get("playerId")
+    if _stillWrenching(playerId, args):
+        args["cancel"] = True
+        return
     target = _conversionTarget(args, playerId)
     if target is None:
         return
     args["cancel"] = True
-    _convert(playerId, target[0], args.get("dimensionId", 0), target[1])
+    _convertByPlayer(playerId, target[0], args.get("dimensionId", 0), target[1])
 
 
 def _onItemUseOn(args):
@@ -310,7 +365,8 @@ def _onItemUseOn(args):
     if target is None:
         return
     args["ret"] = True
-    _convert(playerId, target[0], args.get("dimensionId", 0), target[1])
+    if _convertByPlayer(playerId, target[0], args.get("dimensionId", 0), target[1]) and swingPlayerHand:
+        swingPlayerHand(playerId)
 
 
 def wrenchRevert(entity, playerId, pickUp):
@@ -443,18 +499,25 @@ def _registerSchematic(ctx):
                 diagnostic("linked transmitter not brittle: %s %s" % (block, (result or {}).get("error")))
 
 
+def registerConsumedUseServer(_ctx):
+    registerConsumedUse(Rules.BLOCKS)
+
+
 def registerLinkedTransmitters(ctx):
     del _ext[:]
     _ext.append(ctx.ext)
     registerBlocks(ctx.ext)
     _registerSystem()
     for block in Rules.BLOCKS:
-        onBlock(block, cancelUI=True)(_onAnalogUse if block == Rules.ANALOG_LEVER else _onUse)
+        onBlock(block, cancelUI=True, sneakBypass=True, deployerUsable=True)(_onUse)
         frequencyHolders.register(block, readFrequency, setFrequency)
-    onBlock(Rules.MAIN_ANALOG_LEVER, priority=CONVERT_PRIORITY)(_onMainAnalogLever)
+    registerSnapshotRestore(Rules.COMPONENT, _onRestored)
+    onMatch(_holdsWrench, priority=WRENCH_PRIORITY)(_onWrench)
+    onBlock(Rules.MAIN_ANALOG_LEVER, priority=CONVERT_PRIORITY, deployerUsable=True)(_onMainAnalogLever)
     whiteList = compFactory.CreateBlockUseEventWhiteList(levelId)
     for vanilla in Rules.VANILLA_BASES:
         whiteList.AddBlockItemListenForUseEvent(vanilla + ":*")
+        onBlock(vanilla, deployerUsable=True)(_onDeployerBase)
     listenServerEvent("ServerBlockUseEvent", _onBlockUse)
     listenServerEvent("ServerItemUseOnEvent", _onItemUseOn)
     listenServerEvent("ChunkAcquireDiscardedServerEvent", _onChunkDiscarded)

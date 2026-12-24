@@ -1,6 +1,10 @@
 # -*- coding: utf-8 -*-
 
+from ..CreateSDK.ClientConsumedUse import register as registerConsumedUse
 from ..CreateSDK.ClientFilterDisplay import isBlockItem, registerDisplayDrop, unregisterDisplayDrop
+from ..CreateSDK.ClientScreens import clickPick, isTapPick, registerItemPass
+from ..CreateSDK.ClientWorldAccess import ClientWorld
+from ..CreateSDK.DualSlots import hit as dualHit
 from ..CreateSDK.Ecs import System, registerSystem
 from ..CreateSDK.FrequencyHolders import client as frequencyHolders
 from ..CreateSDK.ItemData import deserializeItemDict
@@ -9,7 +13,7 @@ from ..CreateSDK.LinkDisplay import (BLOCK_CENTER, BLOCK_SCALE, FLAT_ITEM_SIZE, 
 from ..CreateSDK.Log import diagnostic
 from ..QuModLibs.Client import clientApi, levelId
 from ..Shared import LinkedTransmitters as Rules
-from ..Shared.LinkedTransmittersEcs import registerBlocks
+from ..Shared.LinkedTransmittersEcs import registerBlocks, registerPickBoxes, viewOrientation
 
 compFactory = clientApi.GetEngineCompFactory()
 _itemComp = compFactory.CreateItem(levelId)
@@ -166,15 +170,9 @@ def _registerHandleSystem():
                     self._pushed.pop(entity.id, None)
 
 
-def _viewOrientation(view):
-    face = view.value(Rules.COMPONENT, "face", "")
-    facing = view.value(Rules.COMPONENT, "facing", "")
-    return _orientation(face, facing)
-
-
 def _slotOffset(first):
     def offset(view, side):
-        orientation = _viewOrientation(view)
+        orientation = viewOrientation(view)
         if orientation is None or view.value(Rules.COMPONENT, "locked", False):
             return None
         if side != Rules.plateSide(*orientation):
@@ -182,6 +180,17 @@ def _slotOffset(first):
         return Rules.slotCenter(orientation[0], orientation[1], first, False)
 
     return offset
+
+
+def _slotHit(first):
+    wanted = Rules.FIRST if first else Rules.SECOND
+
+    def testHit(view, side, hit):
+        orientation = viewOrientation(view)
+        return orientation is not None and Rules.clickTarget(view.name, orientation[0], orientation[1], hit,
+                                                             dualHit or None) == wanted
+
+    return testHit
 
 
 def _hasFrequency(first):
@@ -206,6 +215,8 @@ def _registerValueBoxes(ext):
     slots = []
     for first, key in ((True, "first"), (False, "second")):
         extra = {"tip": _tip(first)} if ext.hasCapability("value_box_tips") else {}
+        if ext.hasCapability("value_box_test_hit"):
+            extra.update(testHit=_slotHit(first), whileSneaking=True)
         slots.append(boxes.box(key, boxes.FILTER, offset=_slotOffset(first), hasFilter=_hasFrequency(first),
                                scale=Rules.SLOT_SCALE, **extra))
     result = boxes.register(list(Rules.BLOCKS), slots)
@@ -213,10 +224,43 @@ def _registerValueBoxes(ext):
         diagnostic("linked transmitter frequency slots not registered: %s" % (result or {}).get("error"))
 
 
+def _localHit(blockPos):
+    pick = clickPick()
+    if pick.get("type") != "Block" or (pick.get("x"), pick.get("y"), pick.get("z")) != blockPos:
+        return None
+    hit = [pick.get(key) for key in ("hitPosX", "hitPosY", "hitPosZ")]
+    return None if None in hit else tuple(hit[axis] - blockPos[axis] for axis in range(3))
+
+
+def _passes(entity, localHit, sneaking, itemName):
+    comp = entity.getComponent(Rules.COMPONENT) if entity is not None else None
+    if comp is None or localHit is None or _orientation(comp.face, comp.facing) is None:
+        return False
+    target = Rules.clickTarget(entity.blockName, comp.face, comp.facing, localHit, dualHit or None, isTapPick())
+    return Rules.passesToItem(target, bool(comp.locked), sneaking, itemName)
+
+
+def _passesToItem(itemName, sneaking, hit):
+    blockPos = tuple(int(v) for v in hit[0])
+    entity = ClientWorld().getEntityByPos(blockPos, compFactory.CreateGame(levelId).GetCurrentDimension())
+    return _passes(entity, _localHit(blockPos), sneaking, itemName)
+
+
+def _usesUp(click):
+    return not _passes(click.entity(), click.hit, click.sneaking, click.itemName)
+
+
 def registerLinkedTransmittersClient(ctx):
     registerBlocks(ctx.ext)
+    if ctx.hasCapability("pick_boxes"):
+        registerPickBoxes()
     for block in Rules.BLOCKS:
         frequencyHolders.register(block)
+        registerItemPass(block, _passesToItem)
     _registerValueBoxes(ctx.ext)
     _registerSystem()
     _registerHandleSystem()
+
+
+def registerConsumedUseClient(_ctx):
+    registerConsumedUse(Rules.BLOCKS, _usesUp, early=True)

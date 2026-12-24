@@ -10,6 +10,9 @@
 本作品按 GNU Affero General Public License 第 3 版（AGPL-3.0）授权，原作的附加条款同样适用，两者都在 [LICENSE](LICENSE) 里。
 本作品不提供任何担保。
 
+`textures/create_connected/blocks/createnuclear/` 下的两张贴图取自 Create Nuclear Team 的 JE 模组
+[Create Nuclear](https://github.com/Create-Nuclear-Team/CreateNuclearForge)，按 GNU General Public License 第 3 版（GPL-3.0）授权。
+
 部分贴图与模型取自 [Create](https://github.com/Creators-of-Create/Create) 6.0.7（提交 6cd9c9b），按 MIT 许可提供：
 
 > MIT License

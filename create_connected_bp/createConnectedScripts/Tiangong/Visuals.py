@@ -115,6 +115,8 @@ def _text(value):
 
 
 def dashboard(bits, fields):
+    from ..CreateSDK.DisplayText import textWidth
+
     prefix = Dashboard.COMPONENT + ":"
     facing = Dashboard.FACINGS.get(bits.get("minecraft:cardinal_direction"), fields.get(prefix + "facing"))
     if facing not in Dashboard.OFFSETS:
@@ -124,7 +126,7 @@ def dashboard(bits, fields):
     tint = Dashboard.textColor(color, fields.get(prefix + "glowing", False))
     scale, rotation = Dashboard.boardScale(), Dashboard.boardRotation(facing)
     boards = [(index, line, Dashboard.lineCenter(facing, index), rotation, scale, tint)
-              for index, line in enumerate(lines) if line]
+              for index, line in enumerate(Dashboard.screenLine(line, textWidth) for line in lines) if line]
     status = Dashboard.statusLine(lines, color) if bits.get(Dashboard.OPEN_STATE, True) else None
     return boards, (facing, status) if status else None
 

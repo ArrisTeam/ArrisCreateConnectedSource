@@ -92,12 +92,14 @@ class _Cells(object):
         self.parts = {pos: Connectivity.Part(None, 1, 1, axis) for pos, axis, _fluid in entries}
         self.contents = {pos: fluid for pos, _axis, fluid in entries}
         self.isCreative = creative
+        self.pending = set(self.parts)
 
     def part(self, pos):
         return self.parts.get(pos)
 
     def setPart(self, pos, part):
         self.parts[pos] = part
+        self.pending.discard(pos)
 
     def changed(self, pos):
         pass
@@ -118,8 +120,13 @@ def partitions(name, entries):
         structure = Connectivity.Structure(cells, ItemSilo.MAX_WIDTH, ItemSilo.structureMaxLength)
     else:
         structure = Connectivity.Structure(cells, FluidVessel.MAX_WIDTH, FluidVessel.maxLength, FluidVessel.PER_BLOCK)
-    for pos in sorted(cells.parts):
-        structure.formMulti(pos)
+    for _tick in range(len(cells.parts)):
+        for pos in sorted(cells.pending):
+            if pos in cells.pending:
+                cells.pending.discard(pos)
+                cells.pending.update(structure.update(pos))
+        if not cells.pending:
+            break
     groups = {}
     for pos, part in cells.parts.items():
         groups.setdefault(part.controller or pos, []).append(pos)

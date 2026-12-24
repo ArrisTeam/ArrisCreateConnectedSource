@@ -11,11 +11,13 @@ from ..CreateSDK.RemovalGuards import isGuardedRemoval, isSourceSnapshotLocked
 from ..CreateSDK.ServerBoilers import isIrrelevantNeighborChange
 from ..CreateSDK.ServerKinetics import ServerWorld
 from ..CreateSDK.ServerPlacements import PlacementRules
+from ..CreateSDK.Unobstructed import isUnobstructed
 from ..QuModLibs.Server import levelId, serverApi
 from ..Shared import Connectivity, ItemSilo
 from ..Shared.InventoryPorts import planExtraction
 from ..Shared.ItemSiloEcs import registerBlocks
 from .EventListen import listenServerEvent
+from .StructureCells import claimant, entityAt, isIntact
 
 compFactory = serverApi.GetEngineCompFactory()
 
@@ -93,12 +95,22 @@ def _comp(pos, dimensionId):
 
 class _World(object):
 
-    def __init__(self, dimensionId):
+    def __init__(self, dimensionId, removed=None, readOnly=False):
         self.dimensionId = dimensionId
+        self.removed = removed
+        self.readOnly = readOnly
         self.touched = set()
 
+    def comp(self, pos):
+        if self.removed is not None and pos == self.removed[0]:
+            return self.removed[1]
+        if self.readOnly:
+            return _comp(pos, self.dimensionId)
+        entity = entityAt(pos, self.dimensionId, (ItemSilo.SILO,))
+        return entity.getComponent(ItemSilo.COMPONENT) if entity is not None else None
+
     def part(self, pos):
-        comp = _comp(pos, self.dimensionId)
+        comp = self.comp(pos)
         if comp is None:
             return None
         if comp.radius < 1 or comp.isSelfController():
@@ -106,89 +118,88 @@ class _World(object):
         return Connectivity.Part((comp.ctrlX, comp.ctrlY, comp.ctrlZ), comp.radius, comp.length, ItemSilo.AXIS)
 
     def setPart(self, pos, part):
-        comp = _comp(pos, self.dimensionId)
+        comp = self.comp(pos)
         if comp is None:
             return
-        controller = tuple(pos) if part.controller is None else part.controller
-        comp.ctrlX, comp.ctrlY, comp.ctrlZ = controller
+        comp.ctrlX, comp.ctrlY, comp.ctrlZ = pos if part.controller is None else part.controller
         comp.radius, comp.length = part.width, part.height
 
     def changed(self, pos):
-        self.touched.add(tuple(pos))
+        self.touched.add(pos)
+
+    def queue(self, cells):
+        for cell in cells:
+            self.comp(cell).radius = 0
+            _pending.add((self.dimensionId, cell))
 
 
-def _sameStructure(world, pos, other):
-    a, b = world.part(pos), world.part(other)
-    if a is None or b is None:
-        return False
-    return (a.controller or tuple(pos)) == (b.controller or tuple(other))
+def _structure(world):
+    return Connectivity.Structure(world, ItemSilo.MAX_WIDTH, ItemSilo.structureMaxLength)
 
 
-def _refreshStates(world, cells):
+def _refreshStates(world):
     stateComp = compFactory.CreateBlockState(levelId)
-    around = set()
-    for cell in cells:
-        around.add(cell)
-        around.update(ItemSilo.offset(cell, delta) for delta in ItemSilo.OFFSETS)
-    for cell in around:
+    for cell in world.touched:
         part = world.part(cell)
-        if part is None:
-            continue
-        controller = world.part(part.controller) if part.controller else part
-        states = dict(stateComp.GetBlockStates(cell, world.dimensionId) or {})
+        states = dict(stateComp.GetBlockStates(cell, world.dimensionId) or {}) if part is not None else None
         if not states:
             continue
         wanted = dict(states)
-        for name, state, delta in zip(ItemSilo.DIRECTIONS, ItemSilo.CONNECT_STATES, ItemSilo.OFFSETS):
-            wanted[state] = _sameStructure(world, cell, ItemSilo.offset(cell, delta))
-        wanted[ItemSilo.LARGE_STATE] = ItemSilo.isLarge(controller.width if controller else 1)
+        for state, delta in zip(ItemSilo.CONNECT_STATES, ItemSilo.OFFSETS):
+            wanted[state] = Connectivity.contains(part.controller or cell, ItemSilo.AXIS, part.width, part.height,
+                                                  ItemSilo.offset(cell, delta))
+        wanted[ItemSilo.LARGE_STATE] = ItemSilo.isLarge(part.width)
         if wanted != states:
             stateComp.SetBlockStates(cell, wanted, world.dimensionId)
 
 
 def _form(pos, dimensionId):
-    _structures.clear()
     world = _World(dimensionId)
-    if world.part(pos) is None:
+    comp = world.comp(pos)
+    if comp is None or comp.radius >= 1:
         return
-    Connectivity.Structure(world, ItemSilo.MAX_WIDTH, ItemSilo.structureMaxLength).formMulti(tuple(pos))
-    _refreshStates(world, world.touched | {tuple(pos)})
+    _structures.clear()
+    world.queue(_structure(world).update(pos))
+    if comp.radius < 1:
+        world.setPart(pos, Connectivity.Part(None, 1, 1, ItemSilo.AXIS))
+    world.changed(pos)
+    _refreshStates(world)
 
 
-def _splitAround(pos, dimensionId, comp):
-    pos = tuple(pos)
-    if comp.radius < 1 or (comp.radius == 1 and comp.length == 1):
-        return
-    controller = pos if comp.isSelfController() else (comp.ctrlX, comp.ctrlY, comp.ctrlZ)
-    loose = set()
-    for cell in Connectivity.cellsOf(controller, ItemSilo.AXIS, comp.radius, comp.length):
-        cellComp = _comp(cell, dimensionId) if cell != pos else None
-        if cellComp is None or (cellComp.ctrlX, cellComp.ctrlY, cellComp.ctrlZ) != controller:
-            continue
-        cellComp.ctrlX, cellComp.ctrlY, cellComp.ctrlZ = cell
-        cellComp.radius, cellComp.length = 1, 1
-        loose.add(cell)
-        _pending.add((dimensionId, cell))
-    _refreshStates(_World(dimensionId), loose)
+def _split(pos, dimensionId, comp=None):
+    _structures.clear()
+    world = _World(dimensionId, None if comp is None else (pos, comp))
+    loose = _structure(world).split(pos, removed=comp is not None)
+    if comp is not None:
+        world.removed = (pos, None)
+    world.queue(loose)
+    _refreshStates(world)
+
+
+def _recordAt(pos, dimensionId):
+    comp = _comp(pos, dimensionId)
+    return ((comp.ctrlX, comp.ctrlY, comp.ctrlZ), ItemSilo.AXIS, comp.radius, comp.length) if comp is not None else None
 
 
 def _check(pos, dimensionId):
-    entity = ServerWorld().getEntityByPos(tuple(pos), dimensionId)
-    comp = entity.getComponent(ItemSilo.COMPONENT) if entity else None
-    if comp is None or _validate(entity, comp):
+    comp = _comp(pos, dimensionId)
+    if comp is None:
         return
+    recordAt = lambda cell: _recordAt(cell, dimensionId)
+    if comp.radius < 1:
+        cell = claimant(pos, recordAt)
+        if cell is not None:
+            _split(cell, dimensionId)
+    elif isSourceSnapshotLocked(pos, dimensionId):
+        return
+    elif isIntact(pos, dimensionId, ItemSilo.SILO, recordAt(pos), recordAt):
+        if comp.radius > 1 or comp.length > 1 or not _structure(_World(dimensionId, readOnly=True)).canGrow(pos):
+            return
+    elif comp.isSelfController():
+        _split(pos, dimensionId)
     comp.ctrlX, comp.ctrlY, comp.ctrlZ = pos
     comp.radius, comp.length = 0, 1
     _pending.add((dimensionId, pos))
-
-
-def _validate(entity, comp):
-    if comp.radius < 1:
-        return False
-    if comp.isSelfController():
-        return True
-    block = compFactory.CreateBlockInfo(levelId).GetBlockNew((comp.ctrlX, comp.ctrlY, comp.ctrlZ), entity.dimensionId)
-    return not block or block.get("name") == ItemSilo.SILO
 
 
 def _structureOf(pos, dimensionId):
@@ -395,7 +406,8 @@ class CreateConnectedItemSiloPlacement(PlacementRules):
             return
         layer = ItemSilo.layerPlacement(part.controller or clicked, part.width, part.height, face, placed)
         if layer:
-            placeLayerSoon(playerId, dimensionId, ItemSilo.SILO, 0, layer, placed, face)
+            placeLayerSoon(playerId, dimensionId, ItemSilo.SILO, 0, layer, placed, face,
+                           unobstructed=isUnobstructed or None)
 
 
 def _scanHoppers(entity):
@@ -417,7 +429,7 @@ def _onCellRemoved(entity):
     comp = entity.getComponent(ItemSilo.COMPONENT)
     if comp is None or isGuardedRemoval(pos, dimensionId) or isSourceSnapshotLocked(pos, dimensionId):
         return
-    _splitAround(pos, dimensionId, comp)
+    _split(pos, dimensionId, comp)
     itemComp = compFactory.CreateItem(levelId)
     center = (pos[0] + 0.5, pos[1] + 0.5, pos[2] + 0.5)
     for item in comp.iterStacks():
@@ -437,6 +449,27 @@ def _onRestored(entity, _comp, _snapshot):
     _unchecked.add((entity.dimensionId, tuple(entity.blockPos)))
 
 
+def captureMounted(pos, dimensionId):
+    comp = _comp(pos, dimensionId)
+    return comp.items if comp is not None else None
+
+
+def restoreMounted(pos, dimensionId, items):
+    comp = _comp(pos, dimensionId)
+    if comp is None:
+        return False
+    comp.replaceItems(items)
+    return True
+
+
+def _registerMountedStorage(ctx):
+    if not ctx.hasCapability("contraption_mounted_storage"):
+        return
+    result = ctx.ext.contraptions.registerMountedStorage(ItemSilo.SILO, captureMounted, restoreMounted)
+    if not (result or {}).get("ok"):
+        diagnostic("item silo not registered as mounted storage: %s" % (result or {}).get("error"))
+
+
 def registerItemSilo(ctx):
     for container in (_structures, _rescan):
         container.clear()
@@ -447,5 +480,6 @@ def registerItemSilo(ctx):
         diagnostic("item silo not registered as funnel container: %s" % (result or {}).get("error"))
     registerMultiBlockContainer(ItemSilo.SILO, ItemSilo.COMPONENT, "radius")
     registerSnapshotRestore(ItemSilo.COMPONENT, _onRestored)
+    _registerMountedStorage(ctx)
     _registerSystem()
     listenServerEvent("BlockNeighborChangedServerEvent", _onNeighborChanged)

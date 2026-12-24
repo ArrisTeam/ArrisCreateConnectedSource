@@ -1,6 +1,10 @@
 # -*- coding: utf-8 -*-
 
+from ..CreateSDK.BuildPermission import mayBuild
+from ..CreateSDK.ClientConsumedUse import register as registerConsumedUse
 from ..CreateSDK.ClientFilterDisplay import displayTransform, isBlockItem, registerDisplayDrop, unregisterDisplayDrop
+from ..CreateSDK.ClientFluidUse import _isSneaking, registerItemUseOnInterceptor
+from ..CreateSDK.ClientWorldAccess import ClientWorld
 from ..CreateSDK.Ecs import System, registerSystem
 from ..CreateSDK.Faces import sidedSlotCenter
 from ..CreateSDK.FilterSlots import parseCustomData
@@ -136,9 +140,32 @@ def _registerValueBoxes(ext):
         diagnostic("inventory bridge filter slots not registered: %s" % (result or {}).get("error"))
 
 
+def _onSlot(blockPos, hit, itemName, sneaking):
+    if sneaking or itemName == InventoryPorts.CLIPBOARD or not mayBuild(clientApi, clientApi.GetLocalPlayerId()):
+        return False
+    entity = ClientWorld().getEntityByPos(tuple(blockPos), compFactory.CreateGame(levelId).GetCurrentDimension())
+    comp = entity.getComponent(InventoryPorts.BRIDGE_COMPONENT) if entity is not None else None
+    return comp is not None and comp.axis in InventoryPorts.AXES and InventoryPorts.bridgeSlotHit(comp.axis, hit) is not None
+
+
+def _usesUp(click):
+    return _onSlot(click.pos, click.hit, click.itemName, click.sneaking)
+
+
+def _intercept(args):
+    if args.get("blockName", "") != InventoryPorts.BRIDGE:
+        return False
+    held = compFactory.CreateItem(clientApi.GetLocalPlayerId()).GetCarriedItem() or {}
+    return _onSlot((args["x"], args["y"], args["z"]), (args["clickX"], args["clickY"], args["clickZ"]), held.get("newItemName", ""),
+                   _isSneaking())
+
+
 def registerInventoryBridgesClient(ctx):
     registerBridgeBlocks(ctx.ext)
-    if ctx.hasCapability("empty_hand_passthrough"):
-        ctx.ext.registerEmptyHandPassthrough(InventoryPorts.BRIDGE)
+    registerItemUseOnInterceptor(_intercept)
     _registerValueBoxes(ctx.ext)
     _registerSystem()
+
+
+def registerConsumedUseClient(_ctx):
+    registerConsumedUse(InventoryPorts.BRIDGE, _usesUp, early=True)

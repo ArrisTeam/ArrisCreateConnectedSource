@@ -17,10 +17,13 @@ def isPlacing():
     return _placing[0]
 
 
-def placeLayerSoon(playerId, dimensionId, blockName, aux, cells, clickedCell, face, filled=()):
+def placeLayerSoon(playerId, dimensionId, blockName, aux, cells, clickedCell, face, filled=(), unobstructed=None):
+    cells, clickedCell = [tuple(pos) for pos in cells], tuple(clickedCell)
+    blocked = frozenset() if unobstructed is None else frozenset(
+        pos for pos in cells if pos != clickedCell and not unobstructed(blockName, aux, pos, dimensionId))
     slot = compFactory.CreateItem(playerId).GetSelectSlotId()
     compFactory.CreateGame(levelId).AddTimer(DELAY, _placeLayer, playerId, slot, dimensionId, blockName, aux,
-                                             [tuple(pos) for pos in cells], tuple(clickedCell), face, frozenset(filled))
+                                             cells, clickedCell, face, frozenset(filled), blocked)
 
 
 def _missingCells(blockInfo, dimensionId, blockName, cells, clickedCell, face, filled):
@@ -31,25 +34,26 @@ def _missingCells(blockInfo, dimensionId, blockName, cells, clickedCell, face, f
     return missing if all(blockInfo.MayPlace(blockName, pos, face, dimensionId) for pos in missing) else []
 
 
-def _placeLayer(playerId, slot, dimensionId, blockName, aux, cells, clickedCell, face, filled):
+def _placeLayer(playerId, slot, dimensionId, blockName, aux, cells, clickedCell, face, filled, blocked):
     if playerId not in (serverApi.GetPlayerList() or ()):
         return
     blockInfo = compFactory.CreateBlockInfo(levelId)
     missing = _missingCells(blockInfo, dimensionId, blockName, cells, clickedCell, face, filled)
-    if not missing:
+    clear = [pos for pos in missing if pos not in blocked]
+    if not clear:
         return
     creative = compFactory.CreateGame(levelId).GetPlayerGameType(playerId) == _CREATIVE
     hand = {}
     if not creative:
         itemComp = compFactory.CreateItem(playerId)
         hand = itemComp.GetPlayerItem(_INVENTORY, slot) or {}
-        left = hand.get("count", 0) - len(missing)
-        if hand.get("newItemName") != blockName or left < 0 or not itemComp.SetInvItemNum(slot, left):
+        held = hand.get("count", 0)
+        if hand.get("newItemName") != blockName or held < len(missing) or not itemComp.SetInvItemNum(slot, held - len(clear)):
             return
     failed = 0
     _placing[0] = True
     try:
-        for pos in missing:
+        for pos in clear:
             if not blockInfo.SetBlockNew(pos, {"name": blockName, "aux": aux}, 0, dimensionId):
                 failed += 1
     finally:

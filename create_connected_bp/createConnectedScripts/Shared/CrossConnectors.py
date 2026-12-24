@@ -7,6 +7,7 @@ BRASS_ENCASED = NAMESPACE + ":brass_encased_cross_connector"
 BLOCKS = (CROSS_CONNECTOR, ANDESITE_ENCASED, BRASS_ENCASED)
 ENCASED = (ANDESITE_ENCASED, BRASS_ENCASED)
 AXIS_STATE = "create:axis"
+AXES = ("x", "y", "z")
 
 AXIS_OF = ("y", "y", "z", "z", "x", "x")
 OPPOSITE = (1, 0, 3, 2, 5, 4)
@@ -14,6 +15,11 @@ OPPOSITE = (1, 0, 3, 2, 5, 4)
 
 def passes(axis, direction):
     return AXIS_OF[direction] != axis
+
+
+def pickBoxes(axis):
+    return [tuple(0.0 if side == along else 0.25 for side in AXES) + tuple(1.0 if side == along else 0.75 for side in AXES)
+            for along in AXES if along != axis]
 
 
 def preferredAxis(shaftSides):

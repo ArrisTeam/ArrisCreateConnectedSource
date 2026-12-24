@@ -52,6 +52,12 @@ def nextCoupling(blockName, speed, overstressed, uncoupled, threshold, direction
     return not coupled
 
 
+def judge(blockName, lastSpeed, speed, overstressed, uncoupled, threshold, direction):
+    if lastSpeed is not None and speed != lastSpeed and not (uncoupled and lastSpeed):
+        overstressed = False
+    return nextCoupling(blockName, speed, overstressed, uncoupled, threshold, direction)
+
+
 def placementFacing(preferred, looking, sneaking):
     if preferred is not None and not sneaking:
         return preferred ^ 1
@@ -60,6 +66,14 @@ def placementFacing(preferred, looking, sneaking):
 
 def modifier(facing, uncoupled, face):
     return 0.0 if uncoupled and face == facing else 1.0
+
+
+def fedFromFacing(facing, pos, source):
+    if source is None or not 0 <= facing <= 5:
+        return False
+    axis = "xyz".index(AXIS_OF[facing])
+    offset = source[axis] - pos[axis]
+    return offset > 0 if facing & 1 else offset < 0
 
 
 def clampThreshold(value):

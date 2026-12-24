@@ -9,6 +9,7 @@ _b2 = ModuleBinding('Content.Server.Systems.FluidPropagateSystem')
 
 fillBoiler = _b0.bind('fillBoiler')
 tickBoiler = _b0.bind('tickBoiler')
+boilerTickStates = _b0.bind('boilerTickStates')
 applyBoilerAttachments = _b1.bind('applyBoilerAttachments')
 countBoilerAttachmentsAt = _b1.bind('countBoilerAttachmentsAt')
 isIrrelevantNeighborChange = _b2.bind('isIrrelevantNeighborChange')

@@ -70,7 +70,8 @@ class VerticalBrassGearboxPlacement(_VerticalPlacement):
 
 
 def _flipsAt(entity):
-    return Gearboxes.flipsFromStates(getBlockStates(entity.blockPos, entity.dimensionId) or {})
+    kept = getattr(entity, "_leftStates", None)
+    return Gearboxes.flipsFromStates(kept if kept is not None else getBlockStates(entity.blockPos, entity.dimensionId) or {})
 
 
 def _modifier(entity, face, sourceFace):
@@ -116,7 +117,6 @@ def _flip(entity, clickedFace):
     _syncFlips(entity)
     if kineticSystem:
         kineticSystem.restartKinetics(entity)
-    _playWrenchRotateSound(blockPos, dimensionId=dimensionId)
 
 
 def onWrenched(entity, clickedFace):

@@ -9,5 +9,8 @@ _b2 = ModuleBinding('Content.Server.Interactions.WrenchInteraction')
 
 onBlock = _b0.bind('onBlock')
 onMatch = _b0.bind('onMatch')
+swingPlayerHand = _b0.bind('swingPlayerHand')
+CONSUMED_NO_SWING = _b0.bind('CONSUMED_NO_SWING')
+_broadcastFakeTryPlaceBlock = _b0.bind('_broadcastFakeTryPlaceBlock')
 _handCrankInteraction = _b1.bind('_handCrankInteraction')
 _handleWrenchRemove = _b2.bind('_handleWrenchRemove')

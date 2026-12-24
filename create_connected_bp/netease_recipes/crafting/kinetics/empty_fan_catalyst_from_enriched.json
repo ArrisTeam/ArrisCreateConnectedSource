@@ -1,0 +1,1 @@
+{"format_version":"1.12","minecraft:recipe_shapeless":{"description":{"identifier":"create_connected:empty_fan_catalyst_from_enriched"},"tags":["crafting_table"],"ingredients":[{"item":"create_connected:fan_enriched_catalyst"}],"result":{"item":"create_connected:empty_fan_catalyst","count":1}}}
